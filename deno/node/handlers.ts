@@ -14,7 +14,10 @@ import {
 } from "../core/tracking.ts";
 import { registerNewsletterOpen, resolveNewsletterClick } from "../server/tracking.ts";
 import { applyUnsubscribe } from "../server/unsubscribe.ts";
-import type { NewsletterContext } from "../server/context.ts";
+import {
+  resolveContext,
+  type NewsletterContextSource,
+} from "../server/context.ts";
 import {
   firstQueryParam,
   readTextBody,
@@ -27,7 +30,7 @@ import {
 export type NodeHandler = (req: NodeRequest, res: NodeResponse) => Promise<void>;
 
 /** Open pixel. Answers with the GIF whatever happens. */
-export function createNodeOpenHandler(context: NewsletterContext): NodeHandler {
+export function createNodeOpenHandler(source: NewsletterContextSource): NodeHandler {
   const sendPixel = (res: NodeResponse) => {
     res.statusCode = 200;
     for (const [name, value] of Object.entries(TRACKING_PIXEL_HEADERS)) {
@@ -37,6 +40,7 @@ export function createNodeOpenHandler(context: NewsletterContext): NodeHandler {
   };
 
   return async (req, res) => {
+    const context = resolveContext(source);
     if (req.method !== "GET" && req.method !== "HEAD") {
       sendPixel(res);
       return;
@@ -52,8 +56,9 @@ export function createNodeOpenHandler(context: NewsletterContext): NodeHandler {
 }
 
 /** Click redirect. Fails closed to the site root on an unknown delivery. */
-export function createNodeClickHandler(context: NewsletterContext): NodeHandler {
+export function createNodeClickHandler(source: NewsletterContextSource): NodeHandler {
   return async (req, res) => {
+    const context = resolveContext(source);
     if (req.method !== "GET" && req.method !== "HEAD") {
       res.statusCode = 405;
       res.setHeader("Allow", "GET, HEAD");
@@ -79,8 +84,9 @@ export function createNodeClickHandler(context: NewsletterContext): NodeHandler 
  * showed, and goes to the preference centre where they can keep some channels
  * and say why.
  */
-export function createNodeUnsubscribeHandler(context: NewsletterContext): NodeHandler {
+export function createNodeUnsubscribeHandler(source: NewsletterContextSource): NodeHandler {
   return async (req, res) => {
+    const context = resolveContext(source);
     const token = firstQueryParam(req, "token");
 
     if (req.method === "GET") {

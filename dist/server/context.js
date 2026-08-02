@@ -6,6 +6,19 @@
  * depends on neither `@supabase/supabase-js` nor any email library, and runs
  * unchanged on Deno edge functions and Node serverless.
  */
+export const resolveContext = (source) => typeof source === "function" ? source() : source;
+export function requireRenderer(context) {
+    if (!context.renderNewsletter) {
+        throw new Error("newsletterapp: renderNewsletter is required to dispatch a campaign");
+    }
+    return context.renderNewsletter;
+}
+export function requireTemplateSender(context) {
+    if (!context.sendTemplate) {
+        throw new Error("newsletterapp: sendTemplate is required to send transactional newsletter mail");
+    }
+    return context.sendTemplate;
+}
 export const contextNow = (context) => context.now ? context.now() : new Date();
 export const contextUUID = (context) => context.randomUUID ? context.randomUUID() : crypto.randomUUID();
 /** Opaque token: a UUID with the dashes removed. */

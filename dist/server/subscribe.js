@@ -15,7 +15,7 @@ import { isMissingSupabaseResourceError } from "../core/errors.js";
 import { isValidEmail, normalizeEmail } from "../core/email-address.js";
 import { normalizeLanguage } from "../core/language.js";
 import { activateNewsletterSubscription } from "./activation.js";
-import { contextLogger, contextNow, contextToken, contextUUID, } from "./context.js";
+import { contextLogger, contextNow, contextToken, contextUUID, requireTemplateSender, } from "./context.js";
 export async function subscribeToNewsletter(context, input) {
     const { config, db } = context;
     const { tables } = config;
@@ -172,7 +172,7 @@ export async function subscribeToNewsletter(context, input) {
         return { ok: true, outcome: "confirmation_throttled" };
     }
     try {
-        await context.sendTemplate({
+        await requireTemplateSender(context)({
             templateName: "newsletter-subscription-confirmation",
             recipientEmail: email,
             // Unique per send, not per token: after the cooldown the same token is

@@ -10,9 +10,10 @@
 import { TRACKING_PIXEL_GIF, TRACKING_PIXEL_HEADERS, TRACKING_REDIRECT_HEADERS, } from "../core/tracking.js";
 import { registerNewsletterOpen, resolveNewsletterClick } from "../server/tracking.js";
 import { applyUnsubscribe } from "../server/unsubscribe.js";
+import { resolveContext, } from "../server/context.js";
 import { firstQueryParam, readTextBody, redirect, sendJson, } from "./http.js";
 /** Open pixel. Answers with the GIF whatever happens. */
-export function createNodeOpenHandler(context) {
+export function createNodeOpenHandler(source) {
     const sendPixel = (res) => {
         res.statusCode = 200;
         for (const [name, value] of Object.entries(TRACKING_PIXEL_HEADERS)) {
@@ -21,6 +22,7 @@ export function createNodeOpenHandler(context) {
         res.end(TRACKING_PIXEL_GIF);
     };
     return async (req, res) => {
+        const context = resolveContext(source);
         if (req.method !== "GET" && req.method !== "HEAD") {
             sendPixel(res);
             return;
@@ -33,8 +35,9 @@ export function createNodeOpenHandler(context) {
     };
 }
 /** Click redirect. Fails closed to the site root on an unknown delivery. */
-export function createNodeClickHandler(context) {
+export function createNodeClickHandler(source) {
     return async (req, res) => {
+        const context = resolveContext(source);
         if (req.method !== "GET" && req.method !== "HEAD") {
             res.statusCode = 405;
             res.setHeader("Allow", "GET, HEAD");
@@ -57,8 +60,9 @@ export function createNodeClickHandler(context) {
  * showed, and goes to the preference centre where they can keep some channels
  * and say why.
  */
-export function createNodeUnsubscribeHandler(context) {
+export function createNodeUnsubscribeHandler(source) {
     return async (req, res) => {
+        const context = resolveContext(source);
         const token = firstQueryParam(req, "token");
         if (req.method === "GET") {
             // No token still goes to the page: it knows how to explain the situation.

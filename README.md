@@ -44,12 +44,12 @@ For public GitHub tarball installs, pin a release tag:
 ```json
 {
   "dependencies": {
-    "@pynkstudio/newsletterapp": "https://github.com/PynkStudio/pynkstudio-newsletterapp/archive/refs/tags/v0.1.0.tar.gz"
+    "@pynkstudio/newsletterapp": "https://github.com/PynkStudio/pynkstudio-newsletterapp/archive/refs/tags/v0.1.1.tar.gz"
   }
 }
 ```
 
-Do not use the GitHub shorthand (`github:PynkStudio/pynkstudio-newsletterapp#v0.1.0`)
+Do not use the GitHub shorthand (`github:PynkStudio/pynkstudio-newsletterapp#v0.1.1`)
 in Vercel projects: npm may resolve that form over SSH, which fails on Vercel
 unless deploy keys are configured.
 
@@ -127,6 +127,23 @@ export const newsletterContext: NewsletterContext = {
 Supabase is typed structurally and passed in, so the package depends on neither
 `@supabase/supabase-js` nor any email library. Keep it that way.
 
+`renderNewsletter` and `sendTemplate` are optional: a tracking-only host — the
+routes that have to sit on the brand domain — can build a context with just
+`config` and `db`. Dispatching or sending without them throws a clear error.
+
+Every handler factory also accepts a **function** returning a context, so a
+serverless route module can be imported without constructing a database client:
+
+```ts
+let cached: NewsletterContext | null = null;
+export const getNewsletterContext = () => (cached ??= buildContext());
+
+export default createNodeClickHandler(getNewsletterContext);
+```
+
+The factory is called per request, so memoize if creating the client is not
+cheap.
+
 ## Mounting the endpoints
 
 Fetch-API hosts (Supabase Edge Functions):
@@ -168,7 +185,7 @@ twin under `deno/`, imported by tag URL:
 
 ```ts
 import { createSubscribeHandler } from
-  "https://raw.githubusercontent.com/PynkStudio/pynkstudio-newsletterapp/v0.1.0/deno/http/index.ts";
+  "https://raw.githubusercontent.com/PynkStudio/pynkstudio-newsletterapp/v0.1.1/deno/http/index.ts";
 ```
 
 Pin the tag, never `main`: edge functions are deployed independently of the web

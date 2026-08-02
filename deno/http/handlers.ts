@@ -22,7 +22,10 @@ import { subscribeToNewsletter } from "../server/subscribe.ts";
 import { applySuppressionEvent, parseSuppressionEvent } from "../server/suppression.ts";
 import { registerNewsletterOpen, resolveNewsletterClick } from "../server/tracking.ts";
 import { applyUnsubscribe, inspectUnsubscribeToken } from "../server/unsubscribe.ts";
-import type { NewsletterContext } from "../server/context.ts";
+import {
+  resolveContext,
+  type NewsletterContextSource,
+} from "../server/context.ts";
 import {
   bearerToken,
   clientIp,
@@ -38,8 +41,9 @@ export type FetchHandler = (request: Request) => Promise<Response>;
 /* Subscribe                                                                   */
 /* -------------------------------------------------------------------------- */
 
-export function createSubscribeHandler(context: NewsletterContext): FetchHandler {
+export function createSubscribeHandler(source: NewsletterContextSource): FetchHandler {
   return async (request) => {
+    const context = resolveContext(source);
     if (request.method === "OPTIONS") return preflightResponse();
     if (request.method !== "POST") return methodNotAllowed("POST");
 
@@ -83,8 +87,9 @@ export function createSubscribeHandler(context: NewsletterContext): FetchHandler
 /* Confirm                                                                     */
 /* -------------------------------------------------------------------------- */
 
-export function createConfirmHandler(context: NewsletterContext): FetchHandler {
+export function createConfirmHandler(source: NewsletterContextSource): FetchHandler {
   return async (request) => {
+    const context = resolveContext(source);
     if (request.method === "OPTIONS") return preflightResponse();
     if (request.method !== "GET" && request.method !== "POST") {
       return methodNotAllowed("GET, POST");
@@ -132,8 +137,9 @@ export function createConfirmHandler(context: NewsletterContext): FetchHandler {
 /* Signed-in self-service                                                      */
 /* -------------------------------------------------------------------------- */
 
-export function createMySubscriptionHandler(context: NewsletterContext): FetchHandler {
+export function createMySubscriptionHandler(source: NewsletterContextSource): FetchHandler {
   return async (request) => {
+    const context = resolveContext(source);
     if (request.method === "OPTIONS") return preflightResponse();
     if (request.method !== "POST") return methodNotAllowed("POST");
 
@@ -173,8 +179,9 @@ export function createMySubscriptionHandler(context: NewsletterContext): FetchHa
 /* Unsubscribe                                                                 */
 /* -------------------------------------------------------------------------- */
 
-export function createUnsubscribeHandler(context: NewsletterContext): FetchHandler {
+export function createUnsubscribeHandler(source: NewsletterContextSource): FetchHandler {
   return async (request) => {
+    const context = resolveContext(source);
     if (request.method === "OPTIONS") return preflightResponse();
     if (request.method !== "GET" && request.method !== "POST") {
       return methodNotAllowed("GET, POST");
@@ -251,10 +258,11 @@ export type SuppressionHandlerOptions = {
 };
 
 export function createSuppressionHandler(
-  context: NewsletterContext,
+  source: NewsletterContextSource,
   options: SuppressionHandlerOptions,
 ): FetchHandler {
   return async (request) => {
+    const context = resolveContext(source);
     if (request.method !== "POST") return methodNotAllowed("POST");
 
     if (!(await options.authorize(request))) {
@@ -278,10 +286,11 @@ export function createSuppressionHandler(
 export type DispatchHandlerOptions = Omit<DispatchOptions, "messageId" | "processEvents">;
 
 export function createDispatchHandler(
-  context: NewsletterContext,
+  source: NewsletterContextSource,
   options: DispatchHandlerOptions = {},
 ): FetchHandler {
   return async (request) => {
+    const context = resolveContext(source);
     if (request.method === "OPTIONS") return preflightResponse();
     if (request.method !== "POST") return methodNotAllowed("POST");
 
@@ -317,10 +326,11 @@ export type DigestHandlerOptions<TItem> = Omit<
 >;
 
 export function createDigestHandler<TItem>(
-  context: NewsletterContext,
+  source: NewsletterContextSource,
   options: DigestHandlerOptions<TItem>,
 ): FetchHandler {
   return async (request) => {
+    const context = resolveContext(source);
     if (request.method === "OPTIONS") return preflightResponse();
     if (request.method !== "POST") return methodNotAllowed("POST");
 
@@ -358,11 +368,12 @@ export function createDigestHandler<TItem>(
 /* -------------------------------------------------------------------------- */
 
 /** Always answers with the pixel: a tracking error must not break the image. */
-export function createOpenTrackingHandler(context: NewsletterContext): FetchHandler {
+export function createOpenTrackingHandler(source: NewsletterContextSource): FetchHandler {
   const pixel = () =>
     new Response(TRACKING_PIXEL_GIF, { status: 200, headers: TRACKING_PIXEL_HEADERS });
 
   return async (request) => {
+    const context = resolveContext(source);
     if (request.method !== "GET" && request.method !== "HEAD") return pixel();
 
     const url = new URL(request.url);
@@ -375,8 +386,9 @@ export function createOpenTrackingHandler(context: NewsletterContext): FetchHand
   };
 }
 
-export function createClickTrackingHandler(context: NewsletterContext): FetchHandler {
+export function createClickTrackingHandler(source: NewsletterContextSource): FetchHandler {
   return async (request) => {
+    const context = resolveContext(source);
     if (request.method !== "GET" && request.method !== "HEAD") {
       return methodNotAllowed("GET, HEAD");
     }

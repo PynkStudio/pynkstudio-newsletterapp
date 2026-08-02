@@ -9,7 +9,7 @@
  */
 import { normalizeLanguage } from "../core/language.js";
 import { normalizeEmail } from "../core/email-address.js";
-import { contextLogger, contextNow } from "./context.js";
+import { contextLogger, contextNow, requireTemplateSender, } from "./context.js";
 import { firstEmbedded, } from "./rows.js";
 export async function runNewsletterDigest(context, options) {
     const { config, db } = context;
@@ -70,7 +70,7 @@ export async function runNewsletterDigest(context, options) {
         };
         const periodLabel = formatPeriod(range, language);
         const issueLabel = options.issueLabel?.trim() || formatIssue(periodLabel, language);
-        await context.sendTemplate({
+        await requireTemplateSender(context)({
             templateName,
             recipientEmail: recipient.email,
             // Stable per issue and recipient: a re-run of the same window is

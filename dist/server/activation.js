@@ -11,7 +11,7 @@ import { isMissingSupabaseResourceError } from "../core/errors.js";
 import { normalizeLanguage } from "../core/language.js";
 import { hasAnyNewsletterNotificationsEnabled, normalizeNewsletterPreferences, preferenceColumns, } from "../core/preferences.js";
 import { AUTOMATION_WELCOME, normalizeSystemAutomation } from "../core/automations.js";
-import { contextLogger, contextNow, contextUUID, } from "./context.js";
+import { contextLogger, contextNow, contextUUID, requireTemplateSender, } from "./context.js";
 import { normalizeEmail } from "../core/email-address.js";
 export async function activateNewsletterSubscription(context, input) {
     const { config, db } = context;
@@ -102,7 +102,7 @@ export async function activateNewsletterSubscription(context, input) {
         : normalizeSystemAutomation(null, AUTOMATION_WELCOME, context.automationDefaults);
     if (welcomeAutomation.enabled && !wasSubscribed) {
         try {
-            await context.sendTemplate({
+            await requireTemplateSender(context)({
                 templateName: AUTOMATION_WELCOME,
                 recipientEmail: email,
                 idempotencyKey: `${AUTOMATION_WELCOME}:${email}:${contextUUID(context)}`,

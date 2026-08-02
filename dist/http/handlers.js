@@ -18,12 +18,14 @@ import { subscribeToNewsletter } from "../server/subscribe.js";
 import { applySuppressionEvent, parseSuppressionEvent } from "../server/suppression.js";
 import { registerNewsletterOpen, resolveNewsletterClick } from "../server/tracking.js";
 import { applyUnsubscribe, inspectUnsubscribeToken } from "../server/unsubscribe.js";
+import { resolveContext, } from "../server/context.js";
 import { bearerToken, clientIp, jsonResponse, methodNotAllowed, preflightResponse, readJsonBody, } from "./responses.js";
 /* -------------------------------------------------------------------------- */
 /* Subscribe                                                                   */
 /* -------------------------------------------------------------------------- */
-export function createSubscribeHandler(context) {
+export function createSubscribeHandler(source) {
     return async (request) => {
+        const context = resolveContext(source);
         if (request.method === "OPTIONS")
             return preflightResponse();
         if (request.method !== "POST")
@@ -64,8 +66,9 @@ export function createSubscribeHandler(context) {
 /* -------------------------------------------------------------------------- */
 /* Confirm                                                                     */
 /* -------------------------------------------------------------------------- */
-export function createConfirmHandler(context) {
+export function createConfirmHandler(source) {
     return async (request) => {
+        const context = resolveContext(source);
         if (request.method === "OPTIONS")
             return preflightResponse();
         if (request.method !== "GET" && request.method !== "POST") {
@@ -108,8 +111,9 @@ export function createConfirmHandler(context) {
 /* -------------------------------------------------------------------------- */
 /* Signed-in self-service                                                      */
 /* -------------------------------------------------------------------------- */
-export function createMySubscriptionHandler(context) {
+export function createMySubscriptionHandler(source) {
     return async (request) => {
+        const context = resolveContext(source);
         if (request.method === "OPTIONS")
             return preflightResponse();
         if (request.method !== "POST")
@@ -144,8 +148,9 @@ export function createMySubscriptionHandler(context) {
 /* -------------------------------------------------------------------------- */
 /* Unsubscribe                                                                 */
 /* -------------------------------------------------------------------------- */
-export function createUnsubscribeHandler(context) {
+export function createUnsubscribeHandler(source) {
     return async (request) => {
+        const context = resolveContext(source);
         if (request.method === "OPTIONS")
             return preflightResponse();
         if (request.method !== "GET" && request.method !== "POST") {
@@ -205,8 +210,9 @@ export function createUnsubscribeHandler(context) {
         });
     };
 }
-export function createSuppressionHandler(context, options) {
+export function createSuppressionHandler(source, options) {
     return async (request) => {
+        const context = resolveContext(source);
         if (request.method !== "POST")
             return methodNotAllowed("POST");
         if (!(await options.authorize(request))) {
@@ -221,8 +227,9 @@ export function createSuppressionHandler(context, options) {
             : jsonResponse({ error: "Failed to write suppression" }, 500);
     };
 }
-export function createDispatchHandler(context, options = {}) {
+export function createDispatchHandler(source, options = {}) {
     return async (request) => {
+        const context = resolveContext(source);
         if (request.method === "OPTIONS")
             return preflightResponse();
         if (request.method !== "POST")
@@ -249,8 +256,9 @@ export function createDispatchHandler(context, options = {}) {
         }
     };
 }
-export function createDigestHandler(context, options) {
+export function createDigestHandler(source, options) {
     return async (request) => {
+        const context = resolveContext(source);
         if (request.method === "OPTIONS")
             return preflightResponse();
         if (request.method !== "POST")
@@ -284,9 +292,10 @@ export function createDigestHandler(context, options) {
 /* Tracking                                                                    */
 /* -------------------------------------------------------------------------- */
 /** Always answers with the pixel: a tracking error must not break the image. */
-export function createOpenTrackingHandler(context) {
+export function createOpenTrackingHandler(source) {
     const pixel = () => new Response(TRACKING_PIXEL_GIF, { status: 200, headers: TRACKING_PIXEL_HEADERS });
     return async (request) => {
+        const context = resolveContext(source);
         if (request.method !== "GET" && request.method !== "HEAD")
             return pixel();
         const url = new URL(request.url);
@@ -297,8 +306,9 @@ export function createOpenTrackingHandler(context) {
         return pixel();
     };
 }
-export function createClickTrackingHandler(context) {
+export function createClickTrackingHandler(source) {
     return async (request) => {
+        const context = resolveContext(source);
         if (request.method !== "GET" && request.method !== "HEAD") {
             return methodNotAllowed("GET, HEAD");
         }

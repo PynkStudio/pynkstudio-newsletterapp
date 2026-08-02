@@ -24,6 +24,7 @@ import {
   contextNow,
   contextToken,
   contextUUID,
+  requireTemplateSender,
   type NewsletterContext,
 } from "./context.js";
 
@@ -261,7 +262,7 @@ export async function subscribeToNewsletter(
   }
 
   try {
-    await context.sendTemplate({
+    await requireTemplateSender(context)({
       templateName: "newsletter-subscription-confirmation",
       recipientEmail: email,
       // Unique per send, not per token: after the cooldown the same token is

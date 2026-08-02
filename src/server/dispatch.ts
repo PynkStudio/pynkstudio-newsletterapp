@@ -30,6 +30,7 @@ import {
   contextToken,
   contextUUID,
   enqueueEmail,
+  requireRenderer,
   type NewsletterContext,
 } from "./context.js";
 import { ensureUnsubscribeToken } from "./unsubscribe.js";
@@ -361,7 +362,7 @@ async function queueDelivery(
     return inserted ? "failed" : "skipped";
   }
 
-  const rendered = await context.renderNewsletter({
+  const rendered = await requireRenderer(context)({
     language: bodyEntry.language,
     subject,
     preheader,

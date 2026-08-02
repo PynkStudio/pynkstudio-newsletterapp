@@ -19,7 +19,7 @@ import { resolveTranslatedEntry } from "../core/language.js";
 import { buildMergeVariables, renderMergeTags } from "../core/merge-tags.js";
 import { isWeeklyScheduleDue } from "../core/schedule.js";
 import { normalizeEmail } from "../core/email-address.js";
-import { contextLogger, contextNow, contextToken, contextUUID, enqueueEmail, } from "./context.js";
+import { contextLogger, contextNow, contextToken, contextUUID, enqueueEmail, requireRenderer, } from "./context.js";
 import { ensureUnsubscribeToken } from "./unsubscribe.js";
 import { firstEmbedded, } from "./rows.js";
 const subscriberSelect = (context) => `id, email, profile_id, preferred_language, source, subscribed, ${context.config.subscriberProfileEmbed}`;
@@ -220,7 +220,7 @@ async function queueDelivery(context, input) {
         });
         return inserted ? "failed" : "skipped";
     }
-    const rendered = await context.renderNewsletter({
+    const rendered = await requireRenderer(context)({
         language: bodyEntry.language,
         subject,
         preheader,

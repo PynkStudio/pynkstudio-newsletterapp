@@ -19,6 +19,7 @@ import {
   contextLogger,
   contextNow,
   contextUUID,
+  requireTemplateSender,
   type NewsletterContext,
 } from "./context.js";
 import { normalizeEmail } from "../core/email-address.js";
@@ -176,7 +177,7 @@ export async function activateNewsletterSubscription(
 
   if (welcomeAutomation.enabled && !wasSubscribed) {
     try {
-      await context.sendTemplate({
+      await requireTemplateSender(context)({
         templateName: AUTOMATION_WELCOME,
         recipientEmail: email,
         idempotencyKey: `${AUTOMATION_WELCOME}:${email}:${contextUUID(context)}`,

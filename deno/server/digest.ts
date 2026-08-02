@@ -9,7 +9,12 @@
  */
 import { normalizeLanguage } from "../core/language.ts";
 import { normalizeEmail } from "../core/email-address.ts";
-import { contextLogger, contextNow, type NewsletterContext } from "./context.ts";
+import {
+  contextLogger,
+  contextNow,
+  requireTemplateSender,
+  type NewsletterContext,
+} from "./context.ts";
 import {
   firstEmbedded,
   type NewsletterProfileRow,
@@ -155,7 +160,7 @@ export async function runNewsletterDigest<TItem>(
       const periodLabel = formatPeriod(range, language);
       const issueLabel = options.issueLabel?.trim() || formatIssue(periodLabel, language);
 
-      await context.sendTemplate({
+      await requireTemplateSender(context)({
         templateName,
         recipientEmail: recipient.email,
         // Stable per issue and recipient: a re-run of the same window is

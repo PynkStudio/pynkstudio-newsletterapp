@@ -90,16 +90,22 @@ export type NewsletterContext = {
   /**
    * Wraps a campaign body in the host's own email shell. This is where brand
    * fonts, colours and footer copy live — the package never emits markup.
+   *
+   * Optional so a tracking-only host (the routes that must sit on the brand
+   * domain) can build a context with just `config` and `db`. Dispatching
+   * without it throws.
    */
-  renderNewsletter: (input: RenderNewsletterInput) => Promise<RenderedNewsletter>;
+  renderNewsletter?: (input: RenderNewsletterInput) => Promise<RenderedNewsletter>;
 
   /**
    * Sends one of the host's transactional templates. The package only names
    * templates (`newsletter-subscription-confirmation`, `newsletter-welcome`,
    * `newsletter-digest`) and passes data; the host owns the markup and the
    * subject line.
+   *
+   * Optional for the same reason as `renderNewsletter`.
    */
-  sendTemplate: (input: SendTemplateInput) => Promise<void>;
+  sendTemplate?: (input: SendTemplateInput) => Promise<void>;
 
   /**
    * Pushes a rendered newsletter onto the host's send queue. Defaults to
@@ -132,6 +138,36 @@ export type NewsletterContext = {
   /** Injectable id source. Defaults to `crypto.randomUUID()`. */
   randomUUID?: () => string;
 };
+
+/**
+ * A context, or a factory for one.
+ *
+ * Handler factories accept the lazy form so a route module can be imported
+ * without constructing a database client — a serverless cold start should not
+ * fail at import time because an env var is missing.
+ */
+export type NewsletterContextSource = NewsletterContext | (() => NewsletterContext);
+
+export const resolveContext = (source: NewsletterContextSource): NewsletterContext =>
+  typeof source === "function" ? source() : source;
+
+export function requireRenderer(
+  context: NewsletterContext,
+): NonNullable<NewsletterContext["renderNewsletter"]> {
+  if (!context.renderNewsletter) {
+    throw new Error("newsletterapp: renderNewsletter is required to dispatch a campaign");
+  }
+  return context.renderNewsletter;
+}
+
+export function requireTemplateSender(
+  context: NewsletterContext,
+): NonNullable<NewsletterContext["sendTemplate"]> {
+  if (!context.sendTemplate) {
+    throw new Error("newsletterapp: sendTemplate is required to send transactional newsletter mail");
+  }
+  return context.sendTemplate;
+}
 
 export const contextNow = (context: NewsletterContext): Date =>
   context.now ? context.now() : new Date();
