@@ -8,16 +8,13 @@
 import { AUTOMATION_CONFIRMATION, automationNumber, normalizeSystemAutomation, } from "../core/automations.js";
 import { normalizeLanguage } from "../core/language.js";
 import { activateNewsletterSubscription } from "./activation.js";
+import { selectFrom } from "./scope.js";
 import { contextLogger, contextNow } from "./context.js";
 async function loadToken(context, token) {
-    const { config, db } = context;
+    const { config } = context;
     const [{ data: row, error }, { data: automationRow }] = await Promise.all([
-        db.from(config.tables.confirmationTokens).select("*").eq("token", token).maybeSingle(),
-        db
-            .from(config.tables.systemAutomations)
-            .select("*")
-            .eq("key", AUTOMATION_CONFIRMATION)
-            .maybeSingle(),
+        selectFrom(context, "confirmationTokens").eq("token", token).maybeSingle(),
+        selectFrom(context, "systemAutomations").eq("key", AUTOMATION_CONFIRMATION).maybeSingle(),
     ]);
     if (error || !row)
         return null;

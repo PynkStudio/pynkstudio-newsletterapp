@@ -33,6 +33,8 @@ export type NewsletterTableMap = {
     /** Per-story follow rows, counted on the unsubscribe page. */
     storySubscriptions: string;
 };
+/** Logical name of a table, independent of what the host actually calls it. */
+export type NewsletterTableKey = keyof NewsletterTableMap;
 export type NewsletterRpcMap = {
     /** Atomic open counter. Must return boolean. */
     registerOpen: string;
@@ -87,6 +89,21 @@ export type NewsletterInput = {
      * foreign key connects the two tables and the embed is ambiguous.
      */
     subscriberProfileEmbed?: string;
+    /** Column carrying the tenant on scoped tables. Default `tenant_id`. */
+    tenantColumn?: string;
+    /**
+     * Tables that carry the tenant column. Defaults to every newsletter-owned
+     * table; `profiles` and `storySubscriptions` are excluded because they belong
+     * to the host and are keyed on their own.
+     */
+    tenantScopedTables?: readonly NewsletterTableKey[];
+    /**
+     * Upsert conflict target per table, e.g. `{ preferences: "tenant_id,email" }`.
+     * A scoped table's natural key includes the tenant column, so the target
+     * differs between single- and multi-tenant deployments and cannot live at the
+     * call site.
+     */
+    conflictTargets?: Partial<Record<NewsletterTableKey, string>>;
     /** PGMQ queue the rendered newsletters are pushed onto. */
     queueName?: string;
     /** Rate-limit bucket for public subscribe attempts. */
@@ -117,6 +134,9 @@ export type NewsletterConfig = {
     tables: NewsletterTableMap;
     rpc: NewsletterRpcMap;
     subscriberProfileEmbed: string;
+    tenantColumn: string;
+    tenantScopedTables: readonly NewsletterTableKey[];
+    conflictTargets: Partial<Record<NewsletterTableKey, string>>;
     queueName: string;
     subscribeRateLimit: {
         bucket: string;

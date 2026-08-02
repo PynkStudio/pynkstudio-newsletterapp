@@ -5,6 +5,7 @@
  * language, merge tags, preferences — live in `@pynkstudio/newsletterapp/core`.
  */
 export * from "./context.ts";
+export * from "./scope.ts";
 export * from "./rows.ts";
 export * from "./auth.ts";
 export * from "./activation.ts";

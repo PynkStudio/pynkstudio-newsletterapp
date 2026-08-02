@@ -18,6 +18,13 @@ import {
 import { normalizeLanguage } from "../core/language.ts";
 import { normalizeEmail } from "../core/email-address.ts";
 import { applySuppression } from "./my-subscription.ts";
+import {
+  insertInto,
+  selectFrom,
+  updateIn,
+  upsertInto,
+} from "./scope.ts";
+
 import { contextLogger, contextNow, type NewsletterContext } from "./context.ts";
 
 export type UnsubscribeTokenState = {
@@ -59,9 +66,7 @@ async function loadUnsubscribeToken(
   context: NewsletterContext,
   token: string,
 ): Promise<TokenRecord | null> {
-  const { data, error } = await context.db
-    .from(context.config.tables.unsubscribeTokens)
-    .select("*")
+  const { data, error } = await selectFrom(context, "unsubscribeTokens")
     .eq("token", token)
     .maybeSingle();
 
@@ -99,8 +104,7 @@ export async function applyUnsubscribe(
   context: NewsletterContext,
   input: UnsubscribeInput,
 ): Promise<UnsubscribeResult> {
-  const { config, db } = context;
-  const { tables } = config;
+  const { config } = context;
   const log = contextLogger(context);
 
   const record = await loadUnsubscribeToken(context, input.token);
@@ -151,9 +155,11 @@ export async function applyUnsubscribe(
 
   const now = contextNow(context).toISOString();
 
-  const { error: preferenceError } = await db
-    .from(tables.preferences)
-    .upsert({ email, ...nextPreferences, updated_at: now });
+  const { error: preferenceError } = await upsertInto(context, "preferences", {
+    email,
+    ...nextPreferences,
+    updated_at: now,
+  });
 
   if (preferenceError) {
     log.error("Failed to save email notification preferences", preferenceError);
@@ -181,27 +187,25 @@ export async function applyUnsubscribe(
   };
 
   if (existingSubscriber) {
-    const { error } = await db.from(tables.subscribers).update(subscriberPayload).eq("email", email);
+    const { error } = await updateIn(context, "subscribers", subscriberPayload).eq("email", email);
     if (error) {
       log.error("Failed to update newsletter subscriber after unsubscribe", { error, email });
     }
   } else if (nextNewsletterEnabled) {
     // Only insert when the outcome is "subscribed": an unsubscribe must never
     // create a row for an address that was never on the list.
-    const { error } = await db.from(tables.subscribers).insert(subscriberPayload);
+    const { error } = await insertInto(context, "subscribers", subscriberPayload);
     if (error) {
       log.error("Failed to insert newsletter subscriber after unsubscribe", { error, email });
     }
   }
 
   if (previousNewsletterEnabled !== nextNewsletterEnabled) {
-    const { data: subscriber } = await db
-      .from(tables.subscribers)
-      .select("id")
+    const { data: subscriber } = await selectFrom(context, "subscribers", "id")
       .eq("email", email)
       .maybeSingle();
 
-    const { error: eventError } = await db.from(tables.events).insert({
+    const { error: eventError } = await insertInto(context, "events", {
       subscriber_id: subscriber?.id ?? null,
       email,
       event_type: nextNewsletterEnabled ? "subscribed" : "unsubscribed",
@@ -215,7 +219,7 @@ export async function applyUnsubscribe(
   }
 
   if (reasonCode || reasonText || input.oneClick || preferencesChanged) {
-    const { error: feedbackError } = await db.from(tables.unsubscribeFeedback).insert({
+    const { error: feedbackError } = await insertInto(context, "unsubscribeFeedback", {
       email,
       profile_id: profile?.id ?? null,
       source,
@@ -234,7 +238,7 @@ export async function applyUnsubscribe(
     }
   }
 
-  await db.from(tables.unsubscribeTokens).update({ used_at: now }).eq("id", record.id);
+  await updateIn(context, "unsubscribeTokens", { used_at: now }).eq("id", record.id);
 
   return { ok: true, email, preferences: nextPreferences, globallySuppressed: shouldGloballySuppress };
 }
@@ -249,12 +253,13 @@ export async function ensureUnsubscribeToken(
   context: NewsletterContext,
   email: string,
 ): Promise<string> {
-  const { db, config } = context;
   const normalizedEmail = normalizeEmail(email);
 
-  const { data: existing, error: lookupError } = await db
-    .from(config.tables.unsubscribeTokens)
-    .select("id, token, used_at")
+  const { data: existing, error: lookupError } = await selectFrom(
+    context,
+    "unsubscribeTokens",
+    "id, token, used_at",
+  )
     .eq("email", normalizedEmail)
     .maybeSingle();
 
@@ -267,47 +272,46 @@ export async function ensureUnsubscribeToken(
   const token = (context.randomUUID ? context.randomUUID() : crypto.randomUUID()).replaceAll("-", "");
 
   if (existing) {
-    const { error } = await db
-      .from(config.tables.unsubscribeTokens)
-      .update({ token, used_at: null })
-      .eq("id", existing.id);
+    const { error } = await updateIn(context, "unsubscribeTokens", {
+      token,
+      used_at: null,
+    }).eq("id", existing.id);
     if (error) throw error;
     return token;
   }
 
-  const { error } = await db
-    .from(config.tables.unsubscribeTokens)
-    .insert({ email: normalizedEmail, token, used_at: null });
+  const { error } = await insertInto(context, "unsubscribeTokens", {
+    email: normalizedEmail,
+    token,
+    used_at: null,
+  });
   if (error) throw error;
 
   return token;
 }
 
 async function loadState(context: NewsletterContext, email: string) {
-  const { config, db } = context;
-  const { tables } = config;
-
   const [{ data: preferenceRow }, { data: profile }, { data: suppression }] = await Promise.all([
-    db
-      .from(tables.preferences)
-      .select(preferenceColumns(context.preferenceColumns))
+    selectFrom(context, "preferences", preferenceColumns(context.preferenceColumns))
       .eq("email", email)
       .maybeSingle(),
-    db.from(tables.profiles).select("id, preferred_language").eq("email", email).maybeSingle(),
-    db.from(tables.suppressedEmails).select("reason").eq("email", email).maybeSingle(),
+    selectFrom(context, "profiles", "id, preferred_language").eq("email", email).maybeSingle(),
+    selectFrom(context, "suppressedEmails", "reason").eq("email", email).maybeSingle(),
   ]);
 
-  const { data: existingSubscriber } = await db
-    .from(tables.subscribers)
-    .select("id, preferred_language")
+  const { data: existingSubscriber } = await selectFrom(
+    context,
+    "subscribers",
+    "id, preferred_language",
+  )
     .eq("email", email)
     .maybeSingle();
 
   const { count } = profile?.id
-    ? await db
-        .from(tables.storySubscriptions)
-        .select("id", { count: "exact", head: true })
-        .eq("profile_id", profile.id)
+    ? await selectFrom(context, "storySubscriptions", "id", { count: "exact", head: true }).eq(
+        "profile_id",
+        profile.id,
+      )
     : { count: 0 };
 
   return {

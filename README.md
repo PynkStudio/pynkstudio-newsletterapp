@@ -44,12 +44,12 @@ For public GitHub tarball installs, pin a release tag:
 ```json
 {
   "dependencies": {
-    "@pynkstudio/newsletterapp": "https://github.com/PynkStudio/pynkstudio-newsletterapp/archive/refs/tags/v0.1.2.tar.gz"
+    "@pynkstudio/newsletterapp": "https://github.com/PynkStudio/pynkstudio-newsletterapp/archive/refs/tags/v0.2.0.tar.gz"
   }
 }
 ```
 
-Do not use the GitHub shorthand (`github:PynkStudio/pynkstudio-newsletterapp#v0.1.2`)
+Do not use the GitHub shorthand (`github:PynkStudio/pynkstudio-newsletterapp#v0.2.0`)
 in Vercel projects: npm may resolve that form over SSH, which fails on Vercel
 unless deploy keys are configured.
 
@@ -144,6 +144,52 @@ export default createNodeClickHandler(getNewsletterContext);
 The factory is called per request, so memoize if creating the client is not
 cheap.
 
+## Multi-tenant hosts
+
+Set `tenantId` on the context and every query the server modules run is filtered
+to that tenant, and every row they write is stamped with it:
+
+```ts
+export function newsletterContextFor(tenantId: string): NewsletterContext {
+  return { config: newsletterConfig, db: serviceClient(), tenantId, /* … */ };
+}
+```
+
+A context is a **binding, not a switch** — build one per tenant rather than
+mutating `tenantId` between calls.
+
+Three things to configure alongside it:
+
+```ts
+resolveNewsletterConfig({
+  …,
+  tenantColumn: "tenant_id",              // default
+  conflictTargets: {                      // natural keys gain the tenant column
+    preferences: "tenant_id,email",
+    suppressedEmails: "tenant_id,email",
+    systemAutomations: "tenant_id,key",
+  },
+});
+```
+
+`tenantScopedTables` decides which tables carry the column; it defaults to every
+newsletter-owned table and excludes `profiles` and `storySubscriptions`, which
+belong to the host.
+
+Apply `migrations/0003_tenant_scoped.sql` **instead of** `0001`. `0002` applies
+unchanged.
+
+The enforcement lives in one place — `src/server/scope.ts`. The server modules
+never call `db.from()`; they call `selectFrom` / `insertInto` / `upsertInto` /
+`updateIn` / `deleteFrom` with the *logical* table key, and the scope is derived
+from it. That is deliberate: on a multi-tenant host a single forgotten filter
+sends one tenant's campaign to another tenant's list, and the failure is silent.
+`src/server/__tests__/tenant-isolation.test.ts` seeds two tenants into the same
+tables and asserts nothing crosses.
+
+Leave `tenantId` unset and all of this disappears — the single-tenant behaviour
+is unchanged, which is what keeps existing consumers working.
+
 ## Mounting the endpoints
 
 Fetch-API hosts (Supabase Edge Functions):
@@ -185,7 +231,7 @@ twin under `deno/`, imported by tag URL:
 
 ```ts
 import { createSubscribeHandler } from
-  "https://raw.githubusercontent.com/PynkStudio/pynkstudio-newsletterapp/v0.1.2/deno/http/index.ts";
+  "https://raw.githubusercontent.com/PynkStudio/pynkstudio-newsletterapp/v0.2.0/deno/http/index.ts";
 ```
 
 Pin the tag, never `main`: edge functions are deployed independently of the web
@@ -237,9 +283,9 @@ scheduler) and is not shipped here.
 4. Commit `src/`, `dist/` and `deno/` together.
 5. Tag and push:
    ```bash
-   git tag v0.1.2
+   git tag v0.2.0
    git push origin main
-   git push origin v0.1.2
+   git push origin v0.2.0
    ```
 6. Update consumer repos to the new tarball URL, and any edge-function raw URLs
    to the new tag.

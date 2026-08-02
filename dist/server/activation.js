@@ -13,24 +13,20 @@ import { hasAnyNewsletterNotificationsEnabled, normalizeNewsletterPreferences, p
 import { AUTOMATION_WELCOME, normalizeSystemAutomation } from "../core/automations.js";
 import { contextLogger, contextNow, contextUUID, requireTemplateSender, } from "./context.js";
 import { normalizeEmail } from "../core/email-address.js";
+import { deleteFrom, insertInto, selectFrom, updateIn, upsertInto, } from "./scope.js";
 export async function activateNewsletterSubscription(context, input) {
-    const { config, db } = context;
-    const { tables } = config;
+    const { config } = context;
     const log = contextLogger(context);
     const email = normalizeEmail(input.email);
     const [{ data: profile }, { data: existingSubscriber }, { data: preferenceRow, error: preferenceLookupError }, { data: welcomeAutomationRow, error: welcomeAutomationError },] = await Promise.all([
-        db.from(tables.profiles).select("id, name, preferred_language").eq("email", email).maybeSingle(),
-        db
-            .from(tables.subscribers)
-            .select("id, subscribed, profile_id")
+        selectFrom(context, "profiles", "id, name, preferred_language").eq("email", email).maybeSingle(),
+        selectFrom(context, "subscribers", "id, subscribed, profile_id")
             .eq("email", email)
             .maybeSingle(),
-        db
-            .from(tables.preferences)
-            .select(preferenceColumns(context.preferenceColumns))
+        selectFrom(context, "preferences", preferenceColumns(context.preferenceColumns))
             .eq("email", email)
             .maybeSingle(),
-        db.from(tables.systemAutomations).select("*").eq("key", AUTOMATION_WELCOME).maybeSingle(),
+        selectFrom(context, "systemAutomations").eq("key", AUTOMATION_WELCOME).maybeSingle(),
     ]);
     // A host that has not applied every migration yet still gets a working opt-in:
     // only a genuinely missing relation is tolerated, any other error is fatal.
@@ -51,9 +47,11 @@ export async function activateNewsletterSubscription(context, input) {
     const now = contextNow(context).toISOString();
     const wasSubscribed = Boolean(existingSubscriber?.subscribed);
     if (preferencesTableAvailable) {
-        const { error: preferenceError } = await db
-            .from(tables.preferences)
-            .upsert({ email, ...nextPreferences, updated_at: now });
+        const { error: preferenceError } = await upsertInto(context, "preferences", {
+            email,
+            ...nextPreferences,
+            updated_at: now,
+        });
         if (preferenceError && !isMissingSupabaseResourceError(preferenceError)) {
             throw new Error(`Failed to activate email preferences for ${email}: ${describeError(preferenceError)}`);
         }
@@ -64,28 +62,26 @@ export async function activateNewsletterSubscription(context, input) {
         subscribed: hasAnyNewsletterNotificationsEnabled(nextPreferences),
     };
     const { error: subscriberError } = await (existingSubscriber
-        ? db.from(tables.subscribers).update(subscriberPayload).eq("id", existingSubscriber.id)
-        : db.from(tables.subscribers).insert(subscriberPayload));
+        ? updateIn(context, "subscribers", subscriberPayload).eq("id", existingSubscriber.id)
+        : insertInto(context, "subscribers", subscriberPayload));
     if (subscriberError) {
         throw new Error(`Failed to activate newsletter subscriber for ${email}: ${describeError(subscriberError)}`);
     }
     // Only the opt-out suppression is cleared. A bounce or a complaint is a
     // provider verdict about the address and survives a re-subscribe.
-    const { error: suppressionError } = await db
-        .from(tables.suppressedEmails)
-        .delete()
+    const { error: suppressionError } = await deleteFrom(context, "suppressedEmails")
         .eq("email", email)
         .eq("reason", "unsubscribe");
     if (suppressionError) {
         log.error("Failed to clear unsubscribe suppression on activation", suppressionError);
     }
     const subscriberId = existingSubscriber?.id ??
-        (await db.from(tables.subscribers).select("id").eq("email", email).maybeSingle()).data?.id ??
+        (await selectFrom(context, "subscribers", "id").eq("email", email).maybeSingle()).data?.id ??
         null;
     // Guarded by `wasSubscribed` so re-confirming an active subscription does not
     // re-trigger the on-subscribe automations.
     if (!wasSubscribed) {
-        const { error: eventError } = await db.from(tables.events).insert({
+        const { error: eventError } = await insertInto(context, "events", {
             subscriber_id: subscriberId,
             email,
             event_type: "subscribed",
@@ -112,9 +108,7 @@ export async function activateNewsletterSubscription(context, input) {
                 },
             });
             if (automationsTableAvailable) {
-                const { error: automationUpdateError } = await db
-                    .from(tables.systemAutomations)
-                    .upsert({
+                const { error: automationUpdateError } = await upsertInto(context, "systemAutomations", {
                     key: welcomeAutomation.key,
                     enabled: welcomeAutomation.enabled,
                     config: welcomeAutomation.config,
@@ -136,17 +130,11 @@ export async function activateNewsletterSubscription(context, input) {
     return { email, language, alreadySubscribed: wasSubscribed };
 }
 async function burnConfirmationTokens(context, email, now, input) {
-    const { db, config } = context;
     const log = contextLogger(context);
     const mutation = input.confirmationTokenId
-        ? db
-            .from(config.tables.confirmationTokens)
-            .update({ used_at: now })
-            .eq("id", input.confirmationTokenId)
+        ? updateIn(context, "confirmationTokens", { used_at: now }).eq("id", input.confirmationTokenId)
         : input.markAllConfirmationTokensUsed
-            ? db
-                .from(config.tables.confirmationTokens)
-                .update({ used_at: now })
+            ? updateIn(context, "confirmationTokens", { used_at: now })
                 .eq("email", email)
                 .is("used_at", null)
             : null;

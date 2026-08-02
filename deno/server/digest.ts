@@ -9,6 +9,8 @@
  */
 import { normalizeLanguage } from "../core/language.ts";
 import { normalizeEmail } from "../core/email-address.ts";
+import { selectFrom } from "./scope.ts";
+
 import {
   contextLogger,
   contextNow,
@@ -75,8 +77,7 @@ export async function runNewsletterDigest<TItem>(
   context: NewsletterContext,
   options: RunDigestOptions<TItem>,
 ): Promise<DigestResult> {
-  const { config, db } = context;
-  const { tables } = config;
+  const { config } = context;
   const log = contextLogger(context);
 
   const range = resolveRange(context, options);
@@ -88,12 +89,11 @@ export async function runNewsletterDigest<TItem>(
 
   const recipientFilter = options.recipientEmail ? normalizeEmail(options.recipientEmail) : null;
 
-  let recipientsQuery = db
-    .from(tables.subscribers)
-    .select(
-      `id, email, profile_id, preferred_language, subscribed, ${config.subscriberProfileEmbed}`,
-    )
-    .eq("subscribed", true);
+  let recipientsQuery = selectFrom(
+    context,
+    "subscribers",
+    `id, email, profile_id, preferred_language, subscribed, ${config.subscriberProfileEmbed}`,
+  ).eq("subscribed", true);
 
   if (recipientFilter) {
     recipientsQuery = recipientsQuery.eq("email", recipientFilter);
@@ -109,9 +109,11 @@ export async function runNewsletterDigest<TItem>(
 
   // `digest_enabled` is a separate switch from `newsletter_enabled`: somebody
   // can want campaigns without the recurring roundup.
-  const { data: preferenceRows, error: preferenceError } = await db
-    .from(tables.preferences)
-    .select("email, digest_enabled")
+  const { data: preferenceRows, error: preferenceError } = await selectFrom(
+    context,
+    "preferences",
+    "email, digest_enabled",
+  )
     .in(
       "email",
       allRecipients.map((recipient) => normalizeEmail(recipient.email)),

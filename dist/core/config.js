@@ -27,6 +27,27 @@ const DEFAULT_RPC = {
     hasRole: "has_role",
     consumeRateLimit: "consume_rate_limit",
 };
+/**
+ * Everything the newsletter owns. `profiles` and `storySubscriptions` belong to
+ * the host: they are keyed on their own and are not filtered by tenant here.
+ */
+const DEFAULT_TENANT_SCOPED_TABLES = [
+    "subscribers",
+    "confirmationTokens",
+    "unsubscribeTokens",
+    "unsubscribeFeedback",
+    "events",
+    "deliveries",
+    "messages",
+    "preferences",
+    "suppressedEmails",
+    "systemAutomations",
+    "sendLog",
+];
+/** Single-tenant defaults; a scoped host restates these with the tenant column. */
+const DEFAULT_CONFLICT_TARGETS = {
+    suppressedEmails: "email",
+};
 const DEFAULT_LANGUAGE_FALLBACKS = {
     fr: ["it"],
     es: ["it"],
@@ -70,6 +91,9 @@ export function resolveNewsletterConfig(input) {
         tables: { ...DEFAULT_TABLES, ...input.tables },
         rpc: { ...DEFAULT_RPC, ...input.rpc },
         subscriberProfileEmbed: input.subscriberProfileEmbed ?? "profiles(name, preferred_language, secondary_language)",
+        tenantColumn: input.tenantColumn ?? "tenant_id",
+        tenantScopedTables: input.tenantScopedTables ?? DEFAULT_TENANT_SCOPED_TABLES,
+        conflictTargets: { ...DEFAULT_CONFLICT_TARGETS, ...input.conflictTargets },
         queueName: input.queueName ?? "transactional_emails",
         subscribeRateLimit: {
             bucket: input.subscribeRateLimit?.bucket ?? "newsletter-subscribe",

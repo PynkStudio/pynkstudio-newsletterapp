@@ -23,6 +23,13 @@ import {
   type NewsletterContext,
 } from "./context.js";
 import { normalizeEmail } from "../core/email-address.js";
+import {
+  deleteFrom,
+  insertInto,
+  selectFrom,
+  updateIn,
+  upsertInto,
+} from "./scope.js";
 
 export type ActivateSubscriptionInput = {
   email: string;
@@ -51,8 +58,7 @@ export async function activateNewsletterSubscription(
   context: NewsletterContext,
   input: ActivateSubscriptionInput,
 ): Promise<ActivateSubscriptionResult> {
-  const { config, db } = context;
-  const { tables } = config;
+  const { config } = context;
   const log = contextLogger(context);
   const email = normalizeEmail(input.email);
 
@@ -62,18 +68,14 @@ export async function activateNewsletterSubscription(
     { data: preferenceRow, error: preferenceLookupError },
     { data: welcomeAutomationRow, error: welcomeAutomationError },
   ] = await Promise.all([
-    db.from(tables.profiles).select("id, name, preferred_language").eq("email", email).maybeSingle(),
-    db
-      .from(tables.subscribers)
-      .select("id, subscribed, profile_id")
+    selectFrom(context, "profiles", "id, name, preferred_language").eq("email", email).maybeSingle(),
+    selectFrom(context, "subscribers", "id, subscribed, profile_id")
       .eq("email", email)
       .maybeSingle(),
-    db
-      .from(tables.preferences)
-      .select(preferenceColumns(context.preferenceColumns))
+    selectFrom(context, "preferences", preferenceColumns(context.preferenceColumns))
       .eq("email", email)
       .maybeSingle(),
-    db.from(tables.systemAutomations).select("*").eq("key", AUTOMATION_WELCOME).maybeSingle(),
+    selectFrom(context, "systemAutomations").eq("key", AUTOMATION_WELCOME).maybeSingle(),
   ]);
 
   // A host that has not applied every migration yet still gets a working opt-in:
@@ -109,9 +111,11 @@ export async function activateNewsletterSubscription(
   const wasSubscribed = Boolean(existingSubscriber?.subscribed);
 
   if (preferencesTableAvailable) {
-    const { error: preferenceError } = await db
-      .from(tables.preferences)
-      .upsert({ email, ...nextPreferences, updated_at: now });
+    const { error: preferenceError } = await upsertInto(context, "preferences", {
+      email,
+      ...nextPreferences,
+      updated_at: now,
+    });
 
     if (preferenceError && !isMissingSupabaseResourceError(preferenceError)) {
       throw new Error(
@@ -127,8 +131,8 @@ export async function activateNewsletterSubscription(
   };
 
   const { error: subscriberError } = await (existingSubscriber
-    ? db.from(tables.subscribers).update(subscriberPayload).eq("id", existingSubscriber.id)
-    : db.from(tables.subscribers).insert(subscriberPayload));
+    ? updateIn(context, "subscribers", subscriberPayload).eq("id", existingSubscriber.id)
+    : insertInto(context, "subscribers", subscriberPayload));
 
   if (subscriberError) {
     throw new Error(
@@ -138,9 +142,7 @@ export async function activateNewsletterSubscription(
 
   // Only the opt-out suppression is cleared. A bounce or a complaint is a
   // provider verdict about the address and survives a re-subscribe.
-  const { error: suppressionError } = await db
-    .from(tables.suppressedEmails)
-    .delete()
+  const { error: suppressionError } = await deleteFrom(context, "suppressedEmails")
     .eq("email", email)
     .eq("reason", "unsubscribe");
 
@@ -150,13 +152,13 @@ export async function activateNewsletterSubscription(
 
   const subscriberId =
     existingSubscriber?.id ??
-    (await db.from(tables.subscribers).select("id").eq("email", email).maybeSingle()).data?.id ??
+    (await selectFrom(context, "subscribers", "id").eq("email", email).maybeSingle()).data?.id ??
     null;
 
   // Guarded by `wasSubscribed` so re-confirming an active subscription does not
   // re-trigger the on-subscribe automations.
   if (!wasSubscribed) {
-    const { error: eventError } = await db.from(tables.events).insert({
+    const { error: eventError } = await insertInto(context, "events", {
       subscriber_id: subscriberId,
       email,
       event_type: "subscribed",
@@ -188,16 +190,18 @@ export async function activateNewsletterSubscription(
       });
 
       if (automationsTableAvailable) {
-        const { error: automationUpdateError } = await db
-          .from(tables.systemAutomations)
-          .upsert({
+        const { error: automationUpdateError } = await upsertInto(
+          context,
+          "systemAutomations",
+          {
             key: welcomeAutomation.key,
             enabled: welcomeAutomation.enabled,
             config: welcomeAutomation.config,
             last_run_at: now,
             last_sent_at: now,
             updated_at: now,
-          });
+          },
+        );
 
         if (automationUpdateError && !isMissingSupabaseResourceError(automationUpdateError)) {
           log.error(
@@ -222,18 +226,15 @@ async function burnConfirmationTokens(
   now: string,
   input: ActivateSubscriptionInput,
 ): Promise<void> {
-  const { db, config } = context;
   const log = contextLogger(context);
 
   const mutation = input.confirmationTokenId
-    ? db
-        .from(config.tables.confirmationTokens)
-        .update({ used_at: now })
-        .eq("id", input.confirmationTokenId)
+    ? updateIn(context, "confirmationTokens", { used_at: now }).eq(
+        "id",
+        input.confirmationTokenId,
+      )
     : input.markAllConfirmationTokensUsed
-      ? db
-          .from(config.tables.confirmationTokens)
-          .update({ used_at: now })
+      ? updateIn(context, "confirmationTokens", { used_at: now })
           .eq("email", email)
           .is("used_at", null)
       : null;

@@ -8,6 +8,7 @@
  */
 import { normalizeEmail, redactEmail } from "../core/email-address.js";
 import { contextLogger, contextNow } from "./context.js";
+import { insertInto, selectFrom, updateIn, upsertInto, } from "./scope.js";
 /** Parses a provider webhook body, accepting both bare and `{ data: … }` envelopes. */
 export function parseSuppressionEvent(body) {
     const parsed = typeof body === "string" ? safeParse(body) : body;
@@ -30,12 +31,14 @@ export function parseSuppressionEvent(body) {
     };
 }
 export async function applySuppressionEvent(context, event) {
-    const { config, db } = context;
-    const { tables } = config;
     const log = contextLogger(context);
     const email = normalizeEmail(event.email);
     const now = contextNow(context).toISOString();
-    const { error: suppressError } = await db.from(tables.suppressedEmails).upsert({ email, reason: event.reason, metadata: event.metadata ?? null }, { onConflict: "email" });
+    const { error: suppressError } = await upsertInto(context, "suppressedEmails", {
+        email,
+        reason: event.reason,
+        metadata: event.metadata ?? null,
+    });
     // The only fatal step: if the address is not recorded as suppressed we would
     // keep sending to it.
     if (suppressError) {
@@ -52,28 +55,25 @@ export async function applySuppressionEvent(context, event) {
         like_notifications_frequency: "none",
         comment_notifications_frequency: "none",
     };
-    const { error: preferenceError } = await db
-        .from(tables.preferences)
-        .upsert({ email, ...disabledPreferences, updated_at: now });
+    const { error: preferenceError } = await upsertInto(context, "preferences", {
+        email,
+        ...disabledPreferences,
+        updated_at: now,
+    });
     if (preferenceError) {
         log.warn("Failed to update email notification preferences after suppression", {
             error: preferenceError,
             email: redactEmail(email),
         });
     }
-    const { data: subscriber } = await db
-        .from(tables.subscribers)
-        .select("id")
+    const { data: subscriber } = await selectFrom(context, "subscribers", "id")
         .eq("email", email)
         .maybeSingle();
-    const { error: subscriberUpdateError } = await db
-        .from(tables.subscribers)
-        .update({
+    const { error: subscriberUpdateError } = await updateIn(context, "subscribers", {
         subscribed: false,
         source: `suppression:${event.reason}`,
         unsubscribed_at: now,
-    })
-        .eq("email", email);
+    }).eq("email", email);
     if (subscriberUpdateError) {
         log.warn("Failed to update newsletter subscriber after suppression", {
             error: subscriberUpdateError,
@@ -82,7 +82,7 @@ export async function applySuppressionEvent(context, event) {
     // Bounces and complaints are delivery facts, not opt-out intent, so only a
     // real unsubscribe feeds the event stream and the feedback report.
     if (event.reason === "unsubscribe") {
-        const { error: eventError } = await db.from(tables.events).insert({
+        const { error: eventError } = await insertInto(context, "events", {
             subscriber_id: subscriber?.id ?? null,
             email,
             event_type: "unsubscribed",
@@ -92,7 +92,7 @@ export async function applySuppressionEvent(context, event) {
         if (eventError) {
             log.warn("Failed to record unsubscribe event from suppression webhook", { error: eventError });
         }
-        const { error: feedbackError } = await db.from(tables.unsubscribeFeedback).insert({
+        const { error: feedbackError } = await insertInto(context, "unsubscribeFeedback", {
             email,
             profile_id: null,
             source: "suppression_webhook",
@@ -107,7 +107,7 @@ export async function applySuppressionEvent(context, event) {
     }
     // Appended, never updated: the send log is the audit trail of what the
     // provider told us and when.
-    const { error: insertError } = await db.from(tables.sendLog).insert({
+    const { error: insertError } = await insertInto(context, "sendLog", {
         message_id: event.messageId ?? null,
         template_name: "system",
         recipient_email: email,

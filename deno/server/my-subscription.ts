@@ -19,6 +19,14 @@ import { isMissingSupabaseResourceError } from "../core/errors.ts";
 import { normalizeLanguage } from "../core/language.ts";
 import { normalizeEmail } from "../core/email-address.ts";
 import { activateNewsletterSubscription } from "./activation.ts";
+import {
+  deleteFrom,
+  insertInto,
+  selectFrom,
+  updateIn,
+  upsertInto,
+} from "./scope.ts";
+
 import { contextLogger, contextNow, type NewsletterContext } from "./context.ts";
 
 export type MySubscriptionState = {
@@ -45,8 +53,7 @@ export async function updateMyNewsletterSubscription(
   context: NewsletterContext,
   input: MySubscriptionInput,
 ): Promise<MySubscriptionResult> {
-  const { config, db } = context;
-  const { tables } = config;
+  const { config } = context;
   const log = contextLogger(context);
 
   const email = normalizeEmail(input.userEmail);
@@ -61,16 +68,16 @@ export async function updateMyNewsletterSubscription(
     { data: existingSubscriber },
     { data: suppressionRow },
   ] = await Promise.all([
-    db.from(tables.profiles).select("id, name, preferred_language").eq("id", input.userId).maybeSingle(),
-    db
-      .from(tables.preferences)
-      .select(preferenceColumns(context.preferenceColumns))
+    selectFrom(context, "profiles", "id, name, preferred_language")
+      .eq("id", input.userId)
+      .maybeSingle(),
+    selectFrom(context, "preferences", preferenceColumns(context.preferenceColumns))
       .eq("email", email)
       .maybeSingle(),
-    db.from(tables.subscribers).select("id, subscribed, profile_id").eq("email", email).maybeSingle(),
-    db
-      .from(tables.suppressedEmails)
-      .select("reason")
+    selectFrom(context, "subscribers", "id, subscribed, profile_id")
+      .eq("email", email)
+      .maybeSingle(),
+    selectFrom(context, "suppressedEmails", "reason")
       .eq("email", email)
       .eq("reason", "unsubscribe")
       .maybeSingle(),
@@ -133,9 +140,11 @@ export async function updateMyNewsletterSubscription(
   const now = contextNow(context).toISOString();
 
   if (preferencesTableAvailable) {
-    const { error: preferenceError } = await db
-      .from(tables.preferences)
-      .upsert({ email, ...nextPreferences, updated_at: now });
+    const { error: preferenceError } = await upsertInto(context, "preferences", {
+      email,
+      ...nextPreferences,
+      updated_at: now,
+    });
 
     if (preferenceError && !isMissingSupabaseResourceError(preferenceError)) {
       log.error("Failed to update own email preferences", preferenceError);
@@ -155,14 +164,11 @@ export async function updateMyNewsletterSubscription(
   }
 
   if (existingSubscriber?.id) {
-    const { error: subscriberError } = await db
-      .from(tables.subscribers)
-      .update({
-        profile_id: profile?.id ?? existingSubscriber.profile_id ?? input.userId,
-        email,
-        subscribed: false,
-      })
-      .eq("id", existingSubscriber.id);
+    const { error: subscriberError } = await updateIn(context, "subscribers", {
+      profile_id: profile?.id ?? existingSubscriber.profile_id ?? input.userId,
+      email,
+      subscribed: false,
+    }).eq("id", existingSubscriber.id);
 
     if (subscriberError) {
       log.error("Failed to update subscriber on own unsubscribe", subscriberError);
@@ -171,7 +177,7 @@ export async function updateMyNewsletterSubscription(
   }
 
   if (previousNewsletterEnabled) {
-    const { error: eventError } = await db.from(tables.events).insert({
+    const { error: eventError } = await insertInto(context, "events", {
       subscriber_id: existingSubscriber?.id ?? null,
       email,
       event_type: "unsubscribed",
@@ -201,23 +207,16 @@ export async function applySuppression(
   context: NewsletterContext,
   input: { email: string; suppress: boolean; metadata?: Record<string, unknown> },
 ): Promise<unknown> {
-  const table = context.config.tables.suppressedEmails;
-
   if (input.suppress) {
-    const { error } = await context.db.from(table).upsert(
-      {
-        email: input.email,
-        reason: "unsubscribe",
-        metadata: input.metadata ?? null,
-      },
-      { onConflict: "email" },
-    );
+    const { error } = await upsertInto(context, "suppressedEmails", {
+      email: input.email,
+      reason: "unsubscribe",
+      metadata: input.metadata ?? null,
+    });
     return error;
   }
 
-  const { error } = await context.db
-    .from(table)
-    .delete()
+  const { error } = await deleteFrom(context, "suppressedEmails")
     .eq("email", input.email)
     .eq("reason", "unsubscribe");
   return error;

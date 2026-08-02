@@ -20,6 +20,14 @@ import { isValidEmail, normalizeEmail } from "../core/email-address.ts";
 import { normalizeLanguage } from "../core/language.ts";
 import { activateNewsletterSubscription } from "./activation.ts";
 import {
+  insertInto,
+  scopedBucket,
+  selectFrom,
+  updateIn,
+  upsertInto,
+} from "./scope.ts";
+
+import {
   contextLogger,
   contextNow,
   contextToken,
@@ -60,8 +68,7 @@ export async function subscribeToNewsletter(
   context: NewsletterContext,
   input: SubscribeInput,
 ): Promise<SubscribeResult> {
-  const { config, db } = context;
-  const { tables } = config;
+  const { config } = context;
   const log = contextLogger(context);
 
   const email = normalizeEmail(input.email);
@@ -88,12 +95,17 @@ export async function subscribeToNewsletter(
 
   if (input.clientIp) {
     const limit = config.subscribeRateLimit;
-    const { data: allowed, error: rateLimitError } = await db.rpc(config.rpc.consumeRateLimit, {
-      p_bucket: limit.bucket,
-      p_identifier: input.clientIp,
-      p_max_requests: limit.maxRequests,
-      p_window_seconds: limit.windowSeconds,
-    });
+    const { data: allowed, error: rateLimitError } = await context.db.rpc(
+      config.rpc.consumeRateLimit,
+      {
+        // Per-tenant bucket: sharing one counter across tenants would let a
+        // burst on a busy tenant lock everybody else's sign-up form.
+        p_bucket: scopedBucket(context, limit.bucket),
+        p_identifier: input.clientIp,
+        p_max_requests: limit.maxRequests,
+        p_window_seconds: limit.windowSeconds,
+      },
+    );
 
     if (rateLimitError) {
       // A broken counter must not block legitimate subscriptions.
@@ -112,9 +124,11 @@ export async function subscribeToNewsletter(
     requesterEmail = normalizeEmail(user?.email) || null;
   }
 
-  const { data: matchingProfile } = await db
-    .from(tables.profiles)
-    .select("id, name, preferred_language")
+  const { data: matchingProfile } = await selectFrom(
+    context,
+    "profiles",
+    "id, name, preferred_language",
+  )
     .eq("email", email)
     .maybeSingle();
 
@@ -129,9 +143,11 @@ export async function subscribeToNewsletter(
     return { ok: false, error: "failed" };
   }
 
-  const { data: suppressedEmail, error: suppressionLookupError } = await db
-    .from(tables.suppressedEmails)
-    .select("email, reason")
+  const { data: suppressedEmail, error: suppressionLookupError } = await selectFrom(
+    context,
+    "suppressedEmails",
+    "email, reason",
+  )
     .eq("email", email)
     .maybeSingle();
 
@@ -171,9 +187,10 @@ export async function subscribeToNewsletter(
     return activateDirectly();
   }
 
-  const { data: confirmationAutomationRow, error: automationLookupError } = await db
-    .from(tables.systemAutomations)
-    .select("*")
+  const { data: confirmationAutomationRow, error: automationLookupError } = await selectFrom(
+    context,
+    "systemAutomations",
+  )
     .eq("key", AUTOMATION_CONFIRMATION)
     .maybeSingle();
 
@@ -201,9 +218,10 @@ export async function subscribeToNewsletter(
     context.automationDefaults,
   );
 
-  const { data: existingToken, error: tokenLookupError } = await db
-    .from(tables.confirmationTokens)
-    .select("*")
+  const { data: existingToken, error: tokenLookupError } = await selectFrom(
+    context,
+    "confirmationTokens",
+  )
     .eq("email", email)
     .maybeSingle();
 
@@ -246,8 +264,8 @@ export async function subscribeToNewsletter(
   };
 
   const { error: tokenMutationError } = await (existingToken
-    ? db.from(tables.confirmationTokens).update(tokenPayload).eq("id", existingToken.id)
-    : db.from(tables.confirmationTokens).insert(tokenPayload));
+    ? updateIn(context, "confirmationTokens", tokenPayload).eq("id", existingToken.id)
+    : insertInto(context, "confirmationTokens", tokenPayload));
 
   if (tokenMutationError) {
     if (isMissingSupabaseResourceError(tokenMutationError)) {
@@ -276,7 +294,7 @@ export async function subscribeToNewsletter(
       },
     });
 
-    await db.from(tables.systemAutomations).upsert({
+    await upsertInto(context, "systemAutomations", {
       key: confirmationAutomation.key,
       enabled: confirmationAutomation.enabled,
       config: confirmationAutomation.config,
@@ -303,11 +321,7 @@ async function lookupSubscriber(
   email: string,
   profileId: string | null,
 ): Promise<{ data: { id: string; subscribed: boolean; profile_id: string | null } | null; error: unknown }> {
-  const table = context.config.tables.subscribers;
-
-  const byEmail = await context.db
-    .from(table)
-    .select("id, subscribed, profile_id")
+  const byEmail = await selectFrom(context, "subscribers", "id, subscribed, profile_id")
     .eq("email", email)
     .limit(1)
     .maybeSingle();
@@ -316,9 +330,7 @@ async function lookupSubscriber(
     return byEmail;
   }
 
-  return context.db
-    .from(table)
-    .select("id, subscribed, profile_id")
+  return selectFrom(context, "subscribers", "id, subscribed, profile_id")
     .eq("profile_id", profileId)
     .limit(1)
     .maybeSingle();

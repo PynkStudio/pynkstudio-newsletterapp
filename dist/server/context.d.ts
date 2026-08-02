@@ -76,6 +76,16 @@ export type NewsletterContext = {
     /** Service-role client. Every write in this package assumes it bypasses RLS. */
     db: NewsletterDb;
     /**
+     * Tenant this context is bound to, on a multi-tenant host.
+     *
+     * When set, every query the server modules run is filtered to it and every
+     * row they write is stamped with it — see `scope.ts`. Leave unset for a
+     * single-tenant host and the scoping disappears entirely.
+     *
+     * Build one context per tenant: a context is a binding, not a switch.
+     */
+    tenantId?: string | null;
+    /**
      * Wraps a campaign body in the host's own email shell. This is where brand
      * fonts, colours and footer copy live — the package never emits markup.
      *

@@ -5,6 +5,7 @@
  * language, merge tags, preferences — live in `@pynkstudio/newsletterapp/core`.
  */
 export * from "./context.js";
+export * from "./scope.js";
 export * from "./rows.js";
 export * from "./auth.js";
 export * from "./activation.js";

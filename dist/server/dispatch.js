@@ -21,11 +21,11 @@ import { isWeeklyScheduleDue } from "../core/schedule.js";
 import { normalizeEmail } from "../core/email-address.js";
 import { contextLogger, contextNow, contextToken, contextUUID, enqueueEmail, requireRenderer, } from "./context.js";
 import { ensureUnsubscribeToken } from "./unsubscribe.js";
+import { insertInto, selectFrom, updateIn, upsertInto } from "./scope.js";
 import { firstEmbedded, } from "./rows.js";
 const subscriberSelect = (context) => `id, email, profile_id, preferred_language, source, subscribed, ${context.config.subscriberProfileEmbed}`;
 export async function dispatchNewsletters(context, options = {}) {
-    const { config, db } = context;
-    const { tables } = config;
+    const { config } = context;
     const log = contextLogger(context);
     const now = contextNow(context);
     const nowIso = now.toISOString();
@@ -40,11 +40,9 @@ export async function dispatchNewsletters(context, options = {}) {
         processedEvents: 0,
         digestQueued: 0,
     };
-    const { data: suppressedRows } = await db.from(tables.suppressedEmails).select("email");
+    const { data: suppressedRows } = await selectFrom(context, "suppressedEmails", "email");
     const suppressedEmails = new Set((suppressedRows ?? []).map((row) => normalizeEmail(row.email)));
-    let dueCampaignsQuery = db
-        .from(tables.messages)
-        .select("*")
+    let dueCampaignsQuery = selectFrom(context, "messages")
         .eq("kind", "campaign")
         .in("status", ["scheduled", "sending"])
         .lte("scheduled_at", nowIso)
@@ -58,15 +56,10 @@ export async function dispatchNewsletters(context, options = {}) {
     }
     const recipients = await loadActiveRecipients(context);
     for (const campaign of (dueCampaigns ?? [])) {
-        await db
-            .from(tables.messages)
-            .update({ status: "sending", last_queued_at: nowIso })
-            .eq("id", campaign.id);
+        await updateIn(context, "messages", { status: "sending", last_queued_at: nowIso }).eq("id", campaign.id);
         // Campaign deliveries are the rows with no originating event; automation
         // deliveries for the same message must not be mistaken for them.
-        const { data: existingDeliveries } = await db
-            .from(tables.deliveries)
-            .select("recipient_email")
+        const { data: existingDeliveries } = await selectFrom(context, "deliveries", "recipient_email")
             .eq("newsletter_message_id", campaign.id)
             .is("newsletter_event_id", null);
         const alreadyQueued = new Set((existingDeliveries ?? []).map((row) => normalizeEmail(row.recipient_email)));
@@ -92,10 +85,11 @@ export async function dispatchNewsletters(context, options = {}) {
             });
             countResult(summary, result, "campaign");
         }
-        await db
-            .from(tables.messages)
-            .update({ status: "sent", sent_at: nowIso, last_queued_at: nowIso })
-            .eq("id", campaign.id);
+        await updateIn(context, "messages", {
+            status: "sent",
+            sent_at: nowIso,
+            last_queued_at: nowIso,
+        }).eq("id", campaign.id);
     }
     if (processEvents) {
         await processPendingEvents(context, { now, summary, suppressedEmails });
@@ -129,19 +123,13 @@ export async function dispatchNewsletters(context, options = {}) {
  * preferences table existed reachable.
  */
 export async function loadActiveRecipients(context) {
-    const { config, db } = context;
-    const { data, error } = await db
-        .from(config.tables.subscribers)
-        .select(subscriberSelect(context))
-        .eq("subscribed", true);
+    const { data, error } = await selectFrom(context, "subscribers", subscriberSelect(context)).eq("subscribed", true);
     if (error)
         throw error;
     const recipients = (data ?? []);
     if (!recipients.length)
         return recipients;
-    const { data: preferenceRows, error: preferenceError } = await db
-        .from(config.tables.preferences)
-        .select("email, newsletter_enabled")
+    const { data: preferenceRows, error: preferenceError } = await selectFrom(context, "preferences", "email, newsletter_enabled")
         .in("email", recipients.map((recipient) => normalizeEmail(recipient.email)));
     if (preferenceError)
         throw preferenceError;
@@ -270,17 +258,17 @@ async function queueDelivery(context, input) {
     });
     if (enqueueError) {
         log.error("Failed to enqueue newsletter email", enqueueError);
-        await context.db
-            .from(config.tables.deliveries)
-            .update({ status: "failed", error_message: "Failed to enqueue email." })
-            .eq("id", deliveryId);
+        await updateIn(context, "deliveries", {
+            status: "failed",
+            error_message: "Failed to enqueue email.",
+        }).eq("id", deliveryId);
         return "failed";
     }
     return "queued";
 }
 /** False when the row already existed — the unique constraint is the dedup lock. */
 async function insertDelivery(context, values) {
-    const { error } = await context.db.from(context.config.tables.deliveries).insert(values);
+    const { error } = await insertInto(context, "deliveries", values);
     if (!error)
         return true;
     // unique_violation
@@ -292,20 +280,15 @@ async function insertDelivery(context, values) {
 /* Automations driven by events                                                */
 /* -------------------------------------------------------------------------- */
 async function processPendingEvents(context, params) {
-    const { config, db } = context;
-    const { tables } = config;
+    const { config } = context;
     const { now, summary, suppressedEmails } = params;
-    const { data: activeAutomations, error: automationError } = await db
-        .from(tables.messages)
-        .select("*")
+    const { data: activeAutomations, error: automationError } = await selectFrom(context, "messages")
         .eq("kind", "automation")
         .eq("status", "active");
     if (automationError) {
         throw new Error(`Failed to load newsletter automations: ${String(automationError)}`);
     }
-    const { data: pendingEvents, error: eventsError } = await db
-        .from(tables.events)
-        .select("id, subscriber_id, email, event_type, preferred_language, occurred_at")
+    const { data: pendingEvents, error: eventsError } = await selectFrom(context, "events", "id, subscriber_id, email, event_type, preferred_language, occurred_at")
         .is("processed_at", null)
         .order("occurred_at", { ascending: true })
         .limit(config.eventBatchSize);
@@ -320,19 +303,12 @@ async function processPendingEvents(context, params) {
             summary.processedEvents += 1;
             continue;
         }
-        const { data: existingEventDeliveries } = await db
-            .from(tables.deliveries)
-            .select("newsletter_message_id")
-            .eq("newsletter_event_id", event.id);
+        const { data: existingEventDeliveries } = await selectFrom(context, "deliveries", "newsletter_message_id").eq("newsletter_event_id", event.id);
         const alreadyHandled = new Set((existingEventDeliveries ?? []).map((delivery) => delivery.newsletter_message_id));
-        const { data: subscriber } = await db
-            .from(tables.subscribers)
-            .select(subscriberSelect(context))
+        const { data: subscriber } = await selectFrom(context, "subscribers", subscriberSelect(context))
             .eq("email", email)
             .maybeSingle();
-        const { data: preferenceRow } = await db
-            .from(tables.preferences)
-            .select("newsletter_enabled")
+        const { data: preferenceRow } = await selectFrom(context, "preferences", "newsletter_enabled")
             .eq("email", email)
             .maybeSingle();
         const canReceiveNewsletter = preferenceRow ? preferenceRow.newsletter_enabled : true;
@@ -406,10 +382,10 @@ async function processPendingEvents(context, params) {
     }
 }
 async function markEventProcessed(context, eventId, note) {
-    await context.db
-        .from(context.config.tables.events)
-        .update({ processed_at: contextNow(context).toISOString(), processing_note: note })
-        .eq("id", eventId);
+    await updateIn(context, "events", {
+        processed_at: contextNow(context).toISOString(),
+        processing_note: note,
+    }).eq("id", eventId);
 }
 /* -------------------------------------------------------------------------- */
 /* Digest automation                                                           */
@@ -422,16 +398,13 @@ async function markEventProcessed(context, eventId, note) {
  * slot — the next run still tries.
  */
 async function runDigestAutomation(context, now, runDigest) {
-    const { config, db } = context;
-    const { data: automationRow, error } = await db
-        .from(config.tables.systemAutomations)
-        .select("*")
+    const { data: automationRow, error } = await selectFrom(context, "systemAutomations")
         .eq("key", AUTOMATION_WEEKLY_DIGEST)
         .maybeSingle();
     if (error)
         throw error;
     const automation = normalizeSystemAutomation(automationRow, AUTOMATION_WEEKLY_DIGEST, context.automationDefaults);
-    const writeAutomation = (lastSentAt) => db.from(config.tables.systemAutomations).upsert({
+    const writeAutomation = (lastSentAt) => upsertInto(context, "systemAutomations", {
         key: automation.key,
         enabled: automation.enabled,
         config: automation.config,

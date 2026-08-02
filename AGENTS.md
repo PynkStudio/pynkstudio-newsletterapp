@@ -49,6 +49,30 @@ Supabase, the mailer and the push/queue transports are typed structurally and
 injected through `NewsletterContext`. If a new host capability is needed, extend
 the context in a backward-compatible way.
 
+## Never query a table directly
+
+The server modules must not call `db.from()`. They go through `src/server/scope.ts`
+— `selectFrom` / `insertInto` / `upsertInto` / `updateIn` / `deleteFrom` — passing
+the **logical** table key, which is what derives both the real table name and the
+tenant filter.
+
+This is the package's single most dangerous invariant. On a multi-tenant host one
+forgotten `.eq(tenant_id, …)` sends one tenant's campaign to another tenant's
+list, and nothing fails loudly when it happens. Keeping enforcement in one file
+is what makes that reviewable.
+
+When you touch a server module, check afterwards that nothing leaked:
+
+```bash
+grep -rn "\.from(" src/server/*.ts | grep -v "^src/server/scope.ts"
+```
+
+That must print nothing. New tables go in `NewsletterTableMap` and, unless they
+belong to the host, in `DEFAULT_TENANT_SCOPED_TABLES`.
+
+Counters and keys that live outside those tables need their own separation —
+see `scopedBucket()` for the rate limiter.
+
 ## No project values in code
 
 Domains, brands, table names, RPC names, languages, paths, queue names, rate
@@ -151,7 +175,7 @@ breaking exports or incompatible schema changes.
 Consumers pin exact tag tarballs:
 
 ```json
-"@pynkstudio/newsletterapp": "https://github.com/PynkStudio/pynkstudio-newsletterapp/archive/refs/tags/v0.1.2.tar.gz"
+"@pynkstudio/newsletterapp": "https://github.com/PynkStudio/pynkstudio-newsletterapp/archive/refs/tags/v0.2.0.tar.gz"
 ```
 
 Do not recommend `github:owner/repo#tag` for Vercel consumers — npm may resolve

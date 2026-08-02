@@ -12,6 +12,8 @@ import {
 } from "../core/automations.ts";
 import { normalizeLanguage } from "../core/language.ts";
 import { activateNewsletterSubscription } from "./activation.ts";
+import { selectFrom } from "./scope.ts";
+
 import { contextLogger, contextNow, type NewsletterContext } from "./context.ts";
 
 export type ConfirmationTokenState = {
@@ -43,15 +45,11 @@ async function loadToken(
   context: NewsletterContext,
   token: string,
 ): Promise<LoadedToken | null> {
-  const { config, db } = context;
+  const { config } = context;
 
   const [{ data: row, error }, { data: automationRow }] = await Promise.all([
-    db.from(config.tables.confirmationTokens).select("*").eq("token", token).maybeSingle(),
-    db
-      .from(config.tables.systemAutomations)
-      .select("*")
-      .eq("key", AUTOMATION_CONFIRMATION)
-      .maybeSingle(),
+    selectFrom(context, "confirmationTokens").eq("token", token).maybeSingle(),
+    selectFrom(context, "systemAutomations").eq("key", AUTOMATION_CONFIRMATION).maybeSingle(),
   ]);
 
   if (error || !row) return null;

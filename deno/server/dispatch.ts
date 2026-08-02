@@ -34,6 +34,7 @@ import {
   type NewsletterContext,
 } from "./context.ts";
 import { ensureUnsubscribeToken } from "./unsubscribe.ts";
+import { insertInto, selectFrom, updateIn, upsertInto } from "./scope.ts";
 import {
   firstEmbedded,
   type NewsletterEventRow,
@@ -78,8 +79,7 @@ export async function dispatchNewsletters(
   context: NewsletterContext,
   options: DispatchOptions = {},
 ): Promise<DispatchSummary> {
-  const { config, db } = context;
-  const { tables } = config;
+  const { config } = context;
   const log = contextLogger(context);
 
   const now = contextNow(context);
@@ -97,14 +97,12 @@ export async function dispatchNewsletters(
     digestQueued: 0,
   };
 
-  const { data: suppressedRows } = await db.from(tables.suppressedEmails).select("email");
+  const { data: suppressedRows } = await selectFrom(context, "suppressedEmails", "email");
   const suppressedEmails = new Set<string>(
     (suppressedRows ?? []).map((row: { email: string }) => normalizeEmail(row.email)),
   );
 
-  let dueCampaignsQuery = db
-    .from(tables.messages)
-    .select("*")
+  let dueCampaignsQuery = selectFrom(context, "messages")
     .eq("kind", "campaign")
     .in("status", ["scheduled", "sending"])
     .lte("scheduled_at", nowIso)
@@ -122,16 +120,14 @@ export async function dispatchNewsletters(
   const recipients = await loadActiveRecipients(context);
 
   for (const campaign of (dueCampaigns ?? []) as NewsletterMessageRow[]) {
-    await db
-      .from(tables.messages)
-      .update({ status: "sending", last_queued_at: nowIso })
-      .eq("id", campaign.id);
+    await updateIn(context, "messages", { status: "sending", last_queued_at: nowIso }).eq(
+      "id",
+      campaign.id,
+    );
 
     // Campaign deliveries are the rows with no originating event; automation
     // deliveries for the same message must not be mistaken for them.
-    const { data: existingDeliveries } = await db
-      .from(tables.deliveries)
-      .select("recipient_email")
+    const { data: existingDeliveries } = await selectFrom(context, "deliveries", "recipient_email")
       .eq("newsletter_message_id", campaign.id)
       .is("newsletter_event_id", null);
 
@@ -166,10 +162,11 @@ export async function dispatchNewsletters(
       countResult(summary, result, "campaign");
     }
 
-    await db
-      .from(tables.messages)
-      .update({ status: "sent", sent_at: nowIso, last_queued_at: nowIso })
-      .eq("id", campaign.id);
+    await updateIn(context, "messages", {
+      status: "sent",
+      sent_at: nowIso,
+      last_queued_at: nowIso,
+    }).eq("id", campaign.id);
   }
 
   if (processEvents) {
@@ -209,21 +206,21 @@ export async function dispatchNewsletters(
 export async function loadActiveRecipients(
   context: NewsletterContext,
 ): Promise<NewsletterSubscriberRow[]> {
-  const { config, db } = context;
-
-  const { data, error } = await db
-    .from(config.tables.subscribers)
-    .select(subscriberSelect(context))
-    .eq("subscribed", true);
+  const { data, error } = await selectFrom(context, "subscribers", subscriberSelect(context)).eq(
+    "subscribed",
+    true,
+  );
 
   if (error) throw error;
 
   const recipients = (data ?? []) as NewsletterSubscriberRow[];
   if (!recipients.length) return recipients;
 
-  const { data: preferenceRows, error: preferenceError } = await db
-    .from(config.tables.preferences)
-    .select("email, newsletter_enabled")
+  const { data: preferenceRows, error: preferenceError } = await selectFrom(
+    context,
+    "preferences",
+    "email, newsletter_enabled",
+  )
     .in(
       "email",
       recipients.map((recipient) => normalizeEmail(recipient.email)),
@@ -416,10 +413,10 @@ async function queueDelivery(
 
   if (enqueueError) {
     log.error("Failed to enqueue newsletter email", enqueueError);
-    await context.db
-      .from(config.tables.deliveries)
-      .update({ status: "failed", error_message: "Failed to enqueue email." })
-      .eq("id", deliveryId);
+    await updateIn(context, "deliveries", {
+      status: "failed",
+      error_message: "Failed to enqueue email.",
+    }).eq("id", deliveryId);
 
     return "failed";
   }
@@ -432,7 +429,7 @@ async function insertDelivery(
   context: NewsletterContext,
   values: Record<string, unknown>,
 ): Promise<boolean> {
-  const { error } = await context.db.from(context.config.tables.deliveries).insert(values);
+  const { error } = await insertInto(context, "deliveries", values);
   if (!error) return true;
 
   // unique_violation
@@ -449,13 +446,10 @@ async function processPendingEvents(
   context: NewsletterContext,
   params: { now: Date; summary: DispatchSummary; suppressedEmails: Set<string> },
 ): Promise<void> {
-  const { config, db } = context;
-  const { tables } = config;
+  const { config } = context;
   const { now, summary, suppressedEmails } = params;
 
-  const { data: activeAutomations, error: automationError } = await db
-    .from(tables.messages)
-    .select("*")
+  const { data: activeAutomations, error: automationError } = await selectFrom(context, "messages")
     .eq("kind", "automation")
     .eq("status", "active");
 
@@ -463,9 +457,11 @@ async function processPendingEvents(
     throw new Error(`Failed to load newsletter automations: ${String(automationError)}`);
   }
 
-  const { data: pendingEvents, error: eventsError } = await db
-    .from(tables.events)
-    .select("id, subscriber_id, email, event_type, preferred_language, occurred_at")
+  const { data: pendingEvents, error: eventsError } = await selectFrom(
+    context,
+    "events",
+    "id, subscriber_id, email, event_type, preferred_language, occurred_at",
+  )
     .is("processed_at", null)
     .order("occurred_at", { ascending: true })
     .limit(config.eventBatchSize);
@@ -486,10 +482,11 @@ async function processPendingEvents(
       continue;
     }
 
-    const { data: existingEventDeliveries } = await db
-      .from(tables.deliveries)
-      .select("newsletter_message_id")
-      .eq("newsletter_event_id", event.id);
+    const { data: existingEventDeliveries } = await selectFrom(
+      context,
+      "deliveries",
+      "newsletter_message_id",
+    ).eq("newsletter_event_id", event.id);
 
     const alreadyHandled = new Set<string>(
       (existingEventDeliveries ?? []).map(
@@ -497,15 +494,11 @@ async function processPendingEvents(
       ),
     );
 
-    const { data: subscriber } = await db
-      .from(tables.subscribers)
-      .select(subscriberSelect(context))
+    const { data: subscriber } = await selectFrom(context, "subscribers", subscriberSelect(context))
       .eq("email", email)
       .maybeSingle();
 
-    const { data: preferenceRow } = await db
-      .from(tables.preferences)
-      .select("newsletter_enabled")
+    const { data: preferenceRow } = await selectFrom(context, "preferences", "newsletter_enabled")
       .eq("email", email)
       .maybeSingle();
 
@@ -597,10 +590,10 @@ async function markEventProcessed(
   eventId: string,
   note: string,
 ): Promise<void> {
-  await context.db
-    .from(context.config.tables.events)
-    .update({ processed_at: contextNow(context).toISOString(), processing_note: note })
-    .eq("id", eventId);
+  await updateIn(context, "events", {
+    processed_at: contextNow(context).toISOString(),
+    processing_note: note,
+  }).eq("id", eventId);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -619,11 +612,7 @@ async function runDigestAutomation(
   now: Date,
   runDigest: NonNullable<DispatchOptions["runDigest"]>,
 ): Promise<number> {
-  const { config, db } = context;
-
-  const { data: automationRow, error } = await db
-    .from(config.tables.systemAutomations)
-    .select("*")
+  const { data: automationRow, error } = await selectFrom(context, "systemAutomations")
     .eq("key", AUTOMATION_WEEKLY_DIGEST)
     .maybeSingle();
 
@@ -636,7 +625,7 @@ async function runDigestAutomation(
   );
 
   const writeAutomation = (lastSentAt: string | null) =>
-    db.from(config.tables.systemAutomations).upsert({
+    upsertInto(context, "systemAutomations", {
       key: automation.key,
       enabled: automation.enabled,
       config: automation.config,

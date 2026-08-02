@@ -35,6 +35,9 @@ export type NewsletterTableMap = {
   storySubscriptions: string;
 };
 
+/** Logical name of a table, independent of what the host actually calls it. */
+export type NewsletterTableKey = keyof NewsletterTableMap;
+
 export type NewsletterRpcMap = {
   /** Atomic open counter. Must return boolean. */
   registerOpen: string;
@@ -95,6 +98,22 @@ export type NewsletterInput = {
    */
   subscriberProfileEmbed?: string;
 
+  /** Column carrying the tenant on scoped tables. Default `tenant_id`. */
+  tenantColumn?: string;
+  /**
+   * Tables that carry the tenant column. Defaults to every newsletter-owned
+   * table; `profiles` and `storySubscriptions` are excluded because they belong
+   * to the host and are keyed on their own.
+   */
+  tenantScopedTables?: readonly NewsletterTableKey[];
+  /**
+   * Upsert conflict target per table, e.g. `{ preferences: "tenant_id,email" }`.
+   * A scoped table's natural key includes the tenant column, so the target
+   * differs between single- and multi-tenant deployments and cannot live at the
+   * call site.
+   */
+  conflictTargets?: Partial<Record<NewsletterTableKey, string>>;
+
   /** PGMQ queue the rendered newsletters are pushed onto. */
   queueName?: string;
   /** Rate-limit bucket for public subscribe attempts. */
@@ -125,6 +144,10 @@ export type NewsletterConfig = {
   tables: NewsletterTableMap;
   rpc: NewsletterRpcMap;
   subscriberProfileEmbed: string;
+
+  tenantColumn: string;
+  tenantScopedTables: readonly NewsletterTableKey[];
+  conflictTargets: Partial<Record<NewsletterTableKey, string>>;
 
   queueName: string;
   subscribeRateLimit: { bucket: string; maxRequests: number; windowSeconds: number };
@@ -165,6 +188,29 @@ const DEFAULT_RPC: NewsletterRpcMap = {
   enqueueEmail: "enqueue_email",
   hasRole: "has_role",
   consumeRateLimit: "consume_rate_limit",
+};
+
+/**
+ * Everything the newsletter owns. `profiles` and `storySubscriptions` belong to
+ * the host: they are keyed on their own and are not filtered by tenant here.
+ */
+const DEFAULT_TENANT_SCOPED_TABLES: readonly NewsletterTableKey[] = [
+  "subscribers",
+  "confirmationTokens",
+  "unsubscribeTokens",
+  "unsubscribeFeedback",
+  "events",
+  "deliveries",
+  "messages",
+  "preferences",
+  "suppressedEmails",
+  "systemAutomations",
+  "sendLog",
+];
+
+/** Single-tenant defaults; a scoped host restates these with the tenant column. */
+const DEFAULT_CONFLICT_TARGETS: Partial<Record<NewsletterTableKey, string>> = {
+  suppressedEmails: "email",
 };
 
 const DEFAULT_LANGUAGE_FALLBACKS: Record<string, readonly string[]> = {
@@ -222,6 +268,10 @@ export function resolveNewsletterConfig(input: NewsletterInput): NewsletterConfi
     rpc: { ...DEFAULT_RPC, ...input.rpc },
     subscriberProfileEmbed:
       input.subscriberProfileEmbed ?? "profiles(name, preferred_language, secondary_language)",
+
+    tenantColumn: input.tenantColumn ?? "tenant_id",
+    tenantScopedTables: input.tenantScopedTables ?? DEFAULT_TENANT_SCOPED_TABLES,
+    conflictTargets: { ...DEFAULT_CONFLICT_TARGETS, ...input.conflictTargets },
 
     queueName: input.queueName ?? "transactional_emails",
     subscribeRateLimit: {

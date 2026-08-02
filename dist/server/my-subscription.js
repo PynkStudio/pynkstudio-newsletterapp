@@ -13,26 +13,26 @@ import { isMissingSupabaseResourceError } from "../core/errors.js";
 import { normalizeLanguage } from "../core/language.js";
 import { normalizeEmail } from "../core/email-address.js";
 import { activateNewsletterSubscription } from "./activation.js";
+import { deleteFrom, insertInto, selectFrom, updateIn, upsertInto, } from "./scope.js";
 import { contextLogger, contextNow } from "./context.js";
 export async function updateMyNewsletterSubscription(context, input) {
-    const { config, db } = context;
-    const { tables } = config;
+    const { config } = context;
     const log = contextLogger(context);
     const email = normalizeEmail(input.userEmail);
     const source = typeof input.source === "string" && input.source.trim()
         ? input.source.trim().slice(0, 64)
         : "profile";
     const [{ data: profile }, { data: preferenceRow, error: preferenceLookupError }, { data: existingSubscriber }, { data: suppressionRow },] = await Promise.all([
-        db.from(tables.profiles).select("id, name, preferred_language").eq("id", input.userId).maybeSingle(),
-        db
-            .from(tables.preferences)
-            .select(preferenceColumns(context.preferenceColumns))
+        selectFrom(context, "profiles", "id, name, preferred_language")
+            .eq("id", input.userId)
+            .maybeSingle(),
+        selectFrom(context, "preferences", preferenceColumns(context.preferenceColumns))
             .eq("email", email)
             .maybeSingle(),
-        db.from(tables.subscribers).select("id, subscribed, profile_id").eq("email", email).maybeSingle(),
-        db
-            .from(tables.suppressedEmails)
-            .select("reason")
+        selectFrom(context, "subscribers", "id, subscribed, profile_id")
+            .eq("email", email)
+            .maybeSingle(),
+        selectFrom(context, "suppressedEmails", "reason")
             .eq("email", email)
             .eq("reason", "unsubscribe")
             .maybeSingle(),
@@ -81,9 +81,11 @@ export async function updateMyNewsletterSubscription(context, input) {
     const shouldGloballySuppress = !hasAnyEmailNotificationsEnabled(nextPreferences);
     const now = contextNow(context).toISOString();
     if (preferencesTableAvailable) {
-        const { error: preferenceError } = await db
-            .from(tables.preferences)
-            .upsert({ email, ...nextPreferences, updated_at: now });
+        const { error: preferenceError } = await upsertInto(context, "preferences", {
+            email,
+            ...nextPreferences,
+            updated_at: now,
+        });
         if (preferenceError && !isMissingSupabaseResourceError(preferenceError)) {
             log.error("Failed to update own email preferences", preferenceError);
             return { ok: false, error: "failed" };
@@ -99,21 +101,18 @@ export async function updateMyNewsletterSubscription(context, input) {
         return { ok: false, error: "failed" };
     }
     if (existingSubscriber?.id) {
-        const { error: subscriberError } = await db
-            .from(tables.subscribers)
-            .update({
+        const { error: subscriberError } = await updateIn(context, "subscribers", {
             profile_id: profile?.id ?? existingSubscriber.profile_id ?? input.userId,
             email,
             subscribed: false,
-        })
-            .eq("id", existingSubscriber.id);
+        }).eq("id", existingSubscriber.id);
         if (subscriberError) {
             log.error("Failed to update subscriber on own unsubscribe", subscriberError);
             return { ok: false, error: "failed" };
         }
     }
     if (previousNewsletterEnabled) {
-        const { error: eventError } = await db.from(tables.events).insert({
+        const { error: eventError } = await insertInto(context, "events", {
             subscriber_id: existingSubscriber?.id ?? null,
             email,
             event_type: "unsubscribed",
@@ -137,18 +136,15 @@ export async function updateMyNewsletterSubscription(context, input) {
  * alone: those are provider verdicts, not user preferences.
  */
 export async function applySuppression(context, input) {
-    const table = context.config.tables.suppressedEmails;
     if (input.suppress) {
-        const { error } = await context.db.from(table).upsert({
+        const { error } = await upsertInto(context, "suppressedEmails", {
             email: input.email,
             reason: "unsubscribe",
             metadata: input.metadata ?? null,
-        }, { onConflict: "email" });
+        });
         return error;
     }
-    const { error } = await context.db
-        .from(table)
-        .delete()
+    const { error } = await deleteFrom(context, "suppressedEmails")
         .eq("email", input.email)
         .eq("reason", "unsubscribe");
     return error;

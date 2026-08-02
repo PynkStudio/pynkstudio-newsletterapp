@@ -15,10 +15,10 @@ import { isMissingSupabaseResourceError } from "../core/errors.js";
 import { isValidEmail, normalizeEmail } from "../core/email-address.js";
 import { normalizeLanguage } from "../core/language.js";
 import { activateNewsletterSubscription } from "./activation.js";
+import { insertInto, scopedBucket, selectFrom, updateIn, upsertInto, } from "./scope.js";
 import { contextLogger, contextNow, contextToken, contextUUID, requireTemplateSender, } from "./context.js";
 export async function subscribeToNewsletter(context, input) {
-    const { config, db } = context;
-    const { tables } = config;
+    const { config } = context;
     const log = contextLogger(context);
     const email = normalizeEmail(input.email);
     if (!isValidEmail(email)) {
@@ -36,8 +36,10 @@ export async function subscribeToNewsletter(context, input) {
         : "homepage";
     if (input.clientIp) {
         const limit = config.subscribeRateLimit;
-        const { data: allowed, error: rateLimitError } = await db.rpc(config.rpc.consumeRateLimit, {
-            p_bucket: limit.bucket,
+        const { data: allowed, error: rateLimitError } = await context.db.rpc(config.rpc.consumeRateLimit, {
+            // Per-tenant bucket: sharing one counter across tenants would let a
+            // burst on a busy tenant lock everybody else's sign-up form.
+            p_bucket: scopedBucket(context, limit.bucket),
             p_identifier: input.clientIp,
             p_max_requests: limit.maxRequests,
             p_window_seconds: limit.windowSeconds,
@@ -58,9 +60,7 @@ export async function subscribeToNewsletter(context, input) {
         requesterUserId = user?.id ?? null;
         requesterEmail = normalizeEmail(user?.email) || null;
     }
-    const { data: matchingProfile } = await db
-        .from(tables.profiles)
-        .select("id, name, preferred_language")
+    const { data: matchingProfile } = await selectFrom(context, "profiles", "id, name, preferred_language")
         .eq("email", email)
         .maybeSingle();
     const { data: existingSubscriber, error: lookupError } = await lookupSubscriber(context, email, matchingProfile?.id ?? null);
@@ -68,9 +68,7 @@ export async function subscribeToNewsletter(context, input) {
         log.error("Failed to load newsletter subscriber", lookupError);
         return { ok: false, error: "failed" };
     }
-    const { data: suppressedEmail, error: suppressionLookupError } = await db
-        .from(tables.suppressedEmails)
-        .select("email, reason")
+    const { data: suppressedEmail, error: suppressionLookupError } = await selectFrom(context, "suppressedEmails", "email, reason")
         .eq("email", email)
         .maybeSingle();
     if (suppressionLookupError) {
@@ -105,9 +103,7 @@ export async function subscribeToNewsletter(context, input) {
     if (isAuthenticatedOwnEmail) {
         return activateDirectly();
     }
-    const { data: confirmationAutomationRow, error: automationLookupError } = await db
-        .from(tables.systemAutomations)
-        .select("*")
+    const { data: confirmationAutomationRow, error: automationLookupError } = await selectFrom(context, "systemAutomations")
         .eq("key", AUTOMATION_CONFIRMATION)
         .maybeSingle();
     if (automationLookupError) {
@@ -122,9 +118,7 @@ export async function subscribeToNewsletter(context, input) {
         return activateDirectly();
     }
     const cooldownMinutes = automationNumber(confirmationAutomation, "resend_cooldown_minutes", context.automationDefaults);
-    const { data: existingToken, error: tokenLookupError } = await db
-        .from(tables.confirmationTokens)
-        .select("*")
+    const { data: existingToken, error: tokenLookupError } = await selectFrom(context, "confirmationTokens")
         .eq("email", email)
         .maybeSingle();
     if (tokenLookupError) {
@@ -159,8 +153,8 @@ export async function subscribeToNewsletter(context, input) {
         used_at: null,
     };
     const { error: tokenMutationError } = await (existingToken
-        ? db.from(tables.confirmationTokens).update(tokenPayload).eq("id", existingToken.id)
-        : db.from(tables.confirmationTokens).insert(tokenPayload));
+        ? updateIn(context, "confirmationTokens", tokenPayload).eq("id", existingToken.id)
+        : insertInto(context, "confirmationTokens", tokenPayload));
     if (tokenMutationError) {
         if (isMissingSupabaseResourceError(tokenMutationError)) {
             return activateDirectly();
@@ -185,7 +179,7 @@ export async function subscribeToNewsletter(context, input) {
                 confirmationUrl: config.confirmUrl(token),
             },
         });
-        await db.from(tables.systemAutomations).upsert({
+        await upsertInto(context, "systemAutomations", {
             key: confirmationAutomation.key,
             enabled: confirmationAutomation.enabled,
             config: confirmationAutomation.config,
@@ -207,19 +201,14 @@ export async function subscribeToNewsletter(context, input) {
  * containing filter metacharacters could otherwise alter the condition.
  */
 async function lookupSubscriber(context, email, profileId) {
-    const table = context.config.tables.subscribers;
-    const byEmail = await context.db
-        .from(table)
-        .select("id, subscribed, profile_id")
+    const byEmail = await selectFrom(context, "subscribers", "id, subscribed, profile_id")
         .eq("email", email)
         .limit(1)
         .maybeSingle();
     if (byEmail.error || byEmail.data || !profileId) {
         return byEmail;
     }
-    return context.db
-        .from(table)
-        .select("id, subscribed, profile_id")
+    return selectFrom(context, "subscribers", "id, subscribed, profile_id")
         .eq("profile_id", profileId)
         .limit(1)
         .maybeSingle();
