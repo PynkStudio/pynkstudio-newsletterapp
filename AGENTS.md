@@ -151,7 +151,7 @@ breaking exports or incompatible schema changes.
 Consumers pin exact tag tarballs:
 
 ```json
-"@pynkstudio/newsletterapp": "https://github.com/PynkStudio/pynkstudio-newsletterapp/archive/refs/tags/v0.1.1.tar.gz"
+"@pynkstudio/newsletterapp": "https://github.com/PynkStudio/pynkstudio-newsletterapp/archive/refs/tags/v0.1.2.tar.gz"
 ```
 
 Do not recommend `github:owner/repo#tag` for Vercel consumers — npm may resolve

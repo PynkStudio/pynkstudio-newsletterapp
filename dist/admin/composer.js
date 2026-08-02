@@ -103,7 +103,13 @@ export function collectMissingFields(state, languages) {
     }
     return missing;
 }
-/** Same check as `collectMissingFields`, against a stored row. */
+/**
+ * Same check as `collectMissingFields`, against a stored row.
+ *
+ * The translation columns are typed `unknown` because a console typed off
+ * generated database types sees them as a generic JSON union; parsing tolerates
+ * anything.
+ */
 export function getMessageReadiness(message, languages) {
     const subjectTranslations = parseStringTranslations(message.subject_translations, languages);
     const bodyHtmlTranslations = parseStringTranslations(message.body_html_translations, languages);

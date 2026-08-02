@@ -1,6 +1,6 @@
 {
   "name": "@pynkstudio/newsletterapp",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Reusable newsletter runtime for PynkStudio projects: double opt-in, preferences, suppression, campaign/automation dispatch, digests and tracking.",
   "private": false,
   "type": "module",

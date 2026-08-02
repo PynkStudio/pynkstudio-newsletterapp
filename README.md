@@ -44,12 +44,12 @@ For public GitHub tarball installs, pin a release tag:
 ```json
 {
   "dependencies": {
-    "@pynkstudio/newsletterapp": "https://github.com/PynkStudio/pynkstudio-newsletterapp/archive/refs/tags/v0.1.1.tar.gz"
+    "@pynkstudio/newsletterapp": "https://github.com/PynkStudio/pynkstudio-newsletterapp/archive/refs/tags/v0.1.2.tar.gz"
   }
 }
 ```
 
-Do not use the GitHub shorthand (`github:PynkStudio/pynkstudio-newsletterapp#v0.1.1`)
+Do not use the GitHub shorthand (`github:PynkStudio/pynkstudio-newsletterapp#v0.1.2`)
 in Vercel projects: npm may resolve that form over SSH, which fails on Vercel
 unless deploy keys are configured.
 
@@ -185,7 +185,7 @@ twin under `deno/`, imported by tag URL:
 
 ```ts
 import { createSubscribeHandler } from
-  "https://raw.githubusercontent.com/PynkStudio/pynkstudio-newsletterapp/v0.1.1/deno/http/index.ts";
+  "https://raw.githubusercontent.com/PynkStudio/pynkstudio-newsletterapp/v0.1.2/deno/http/index.ts";
 ```
 
 Pin the tag, never `main`: edge functions are deployed independently of the web
@@ -237,9 +237,9 @@ scheduler) and is not shipped here.
 4. Commit `src/`, `dist/` and `deno/` together.
 5. Tag and push:
    ```bash
-   git tag v0.1.1
+   git tag v0.1.2
    git push origin main
-   git push origin v0.1.1
+   git push origin v0.1.2
    ```
 6. Update consumer repos to the new tarball URL, and any edge-function raw URLs
    to the new tag.

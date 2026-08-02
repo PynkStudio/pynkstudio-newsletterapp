@@ -7,7 +7,7 @@
  * languages are mandatory, what counts as a body, and how a form becomes a
  * `newsletter_messages` row.
  */
-import type { NewsletterAutomationTrigger, NewsletterMessageKind, NewsletterMessageRow } from "../server/rows.js";
+import type { NewsletterAutomationTrigger, NewsletterMessageKind } from "../server/rows.js";
 /** How one language's body was authored. */
 export type NewsletterBodyMode = "richtext" | "html";
 export type TranslationStringMap = Record<string, string>;
@@ -78,8 +78,18 @@ export type MessageReadiness = {
     ready: boolean;
     missing: MissingField[];
 };
-/** Same check as `collectMissingFields`, against a stored row. */
-export declare function getMessageReadiness(message: Pick<NewsletterMessageRow, "subject_translations" | "body_html_translations" | "body_json_translations">, languages: ComposerLanguages): MessageReadiness;
+/**
+ * Same check as `collectMissingFields`, against a stored row.
+ *
+ * The translation columns are typed `unknown` because a console typed off
+ * generated database types sees them as a generic JSON union; parsing tolerates
+ * anything.
+ */
+export declare function getMessageReadiness(message: {
+    subject_translations?: unknown;
+    body_html_translations?: unknown;
+    body_json_translations?: unknown;
+}, languages: ComposerLanguages): MessageReadiness;
 /**
  * Status a form maps to on save.
  *

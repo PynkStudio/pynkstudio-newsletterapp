@@ -7,11 +7,7 @@
  * languages are mandatory, what counts as a body, and how a form becomes a
  * `newsletter_messages` row.
  */
-import type {
-  NewsletterAutomationTrigger,
-  NewsletterMessageKind,
-  NewsletterMessageRow,
-} from "../server/rows.ts";
+import type { NewsletterAutomationTrigger, NewsletterMessageKind } from "../server/rows.ts";
 
 /** How one language's body was authored. */
 export type NewsletterBodyMode = "richtext" | "html";
@@ -211,12 +207,19 @@ export function collectMissingFields(
 
 export type MessageReadiness = { ready: boolean; missing: MissingField[] };
 
-/** Same check as `collectMissingFields`, against a stored row. */
+/**
+ * Same check as `collectMissingFields`, against a stored row.
+ *
+ * The translation columns are typed `unknown` because a console typed off
+ * generated database types sees them as a generic JSON union; parsing tolerates
+ * anything.
+ */
 export function getMessageReadiness(
-  message: Pick<
-    NewsletterMessageRow,
-    "subject_translations" | "body_html_translations" | "body_json_translations"
-  >,
+  message: {
+    subject_translations?: unknown;
+    body_html_translations?: unknown;
+    body_json_translations?: unknown;
+  },
   languages: ComposerLanguages,
 ): MessageReadiness {
   const subjectTranslations = parseStringTranslations(message.subject_translations, languages);

@@ -180,3 +180,33 @@ describe("isMissingSupabaseResourceError", () => {
     expect(isMissingSupabaseResourceError(null)).toBe(false);
   });
 });
+
+describe("host automation defaults", () => {
+  it("layer over the built-ins instead of replacing them", () => {
+    // A host registering its own key, or retiming the digest, must not lose the
+    // confirmation cooldown and TTL that the package ships.
+    const hostDefaults = {
+      "story-new-article": {
+        key: "story-new-article",
+        enabled: true,
+        config: {},
+        last_run_at: null,
+        last_sent_at: null,
+      },
+      [AUTOMATION_WEEKLY_DIGEST]: {
+        key: AUTOMATION_WEEKLY_DIGEST,
+        enabled: true,
+        config: { timezone: "Europe/Rome", weekday: 2, hour_local: 7, minute_local: 0 },
+        last_run_at: null,
+        last_sent_at: null,
+      },
+    };
+
+    const confirmation = normalizeSystemAutomation(null, "newsletter-confirmation", hostDefaults);
+    expect(automationNumber(confirmation, "resend_cooldown_minutes", hostDefaults)).toBe(15);
+    expect(automationNumber(confirmation, "token_ttl_hours", hostDefaults)).toBe(72);
+
+    const digest = normalizeSystemAutomation(null, AUTOMATION_WEEKLY_DIGEST, hostDefaults);
+    expect(automationString(digest, "timezone", hostDefaults)).toBe("Europe/Rome");
+  });
+});

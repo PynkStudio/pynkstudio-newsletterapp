@@ -81,17 +81,28 @@ const NEUTRAL_DEFAULT: Omit<SystemAutomationRow, "key"> = {
   last_sent_at: null,
 };
 
+/**
+ * Host defaults layer *over* the built-ins, they do not replace them: a host
+ * registering its own automation key, or retiming the digest, must not silently
+ * drop the confirmation cooldown and token TTL.
+ */
+function resolveDefault(key: string, defaults?: SystemAutomationDefaults): SystemAutomationRow {
+  return (
+    defaults?.[key] ?? DEFAULT_SYSTEM_AUTOMATIONS[key] ?? { key, ...NEUTRAL_DEFAULT }
+  );
+}
+
 export function normalizeSystemAutomation(
   row?: Partial<SystemAutomationRow> | null,
   key?: string,
-  defaults: SystemAutomationDefaults = DEFAULT_SYSTEM_AUTOMATIONS,
+  defaults?: SystemAutomationDefaults,
 ): SystemAutomationRow {
   const resolvedKey = row?.key ?? key;
   if (!resolvedKey) {
     throw new Error("Automation key is required");
   }
 
-  const fallback = defaults[resolvedKey] ?? { key: resolvedKey, ...NEUTRAL_DEFAULT };
+  const fallback = resolveDefault(resolvedKey, defaults);
 
   return {
     key: resolvedKey,
@@ -118,12 +129,12 @@ export function normalizeSystemAutomation(
 export function automationNumber(
   automation: SystemAutomationRow,
   option: string,
-  defaults: SystemAutomationDefaults = DEFAULT_SYSTEM_AUTOMATIONS,
+  defaults?: SystemAutomationDefaults,
 ): number {
   const value = automation.config[option];
   if (typeof value === "number" && Number.isFinite(value)) return value;
 
-  const fallback = defaults[automation.key]?.config[option];
+  const fallback = resolveDefault(automation.key, defaults).config[option];
   if (typeof fallback === "number") return fallback;
 
   throw new Error(`Automation ${automation.key} has no numeric option "${option}"`);
@@ -133,12 +144,12 @@ export function automationNumber(
 export function automationString(
   automation: SystemAutomationRow,
   option: string,
-  defaults: SystemAutomationDefaults = DEFAULT_SYSTEM_AUTOMATIONS,
+  defaults?: SystemAutomationDefaults,
 ): string {
   const value = automation.config[option];
   if (typeof value === "string" && value.trim()) return value;
 
-  const fallback = defaults[automation.key]?.config[option];
+  const fallback = resolveDefault(automation.key, defaults).config[option];
   if (typeof fallback === "string") return fallback;
 
   throw new Error(`Automation ${automation.key} has no string option "${option}"`);
